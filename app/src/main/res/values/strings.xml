@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ticket</string>
+    <string name="app_tagline">Tickets Wi-Fi hors ligne</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Accueil</string>
+    <string name="nav_search">Recherche</string>
+    <string name="nav_settings">Réglages</string>
+
+    <!-- Common -->
+    <string name="action_new_lot">Nouveau lot</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_confirm">Confirmer</string>
+    <string name="action_save">Enregistrer</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="action_restore">Restaurer</string>
+    <string name="action_rename">Renommer</string>
+    <string name="action_back">Retour</string>
+    <string name="action_close">Fermer</string>
+    <string name="action_print">Imprimer</string>
+    <string name="action_share">Partager</string>
+    <string name="action_reprint">Réimprimer</string>
+    <string name="action_regenerate_pdf">Régénérer le PDF</string>
+    <string name="action_clear_filters">Effacer</string>
+    <string name="action_retry">Réessayer</string>
+
+    <!-- Ticket Status -->
+    <string name="status_available">Disponible</string>
+    <string name="status_printed">Imprimé</string>
+    <string name="status_sold">Vendu</string>
+    <string name="status_cancelled">Annulé</string>
+
+    <!-- Home -->
+    <string name="home_empty_title">Aucun dossier Wi-Fi</string>
+    <string name="home_empty_desc">Appuyez sur « Nouveau lot » pour importer vos codes Mikhmon / MikroTik et générer vos planches PDF.</string>
+    <string name="home_stats_wifis">Wi-Fi</string>
+    <string name="home_stats_lots">Lots</string>
+    <string name="home_stats_tickets">Tickets</string>
+    <string name="offline_badge">100 % hors ligne</string>
+
+    <!-- Search -->
+    <string name="search_placeholder">Code, Wi-Fi ou nom de lot…</string>
+    <string name="search_filters">Filtres</string>
+    <string name="search_empty_title">Aucun résultat</string>
+    <string name="search_empty_desc">Modifiez votre recherche ou vos filtres pour retrouver des tickets ou des lots.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Réglages</string>
+    <string name="settings_currency">Devise par défaut</string>
+    <string name="settings_template">Modèle PDF par défaut</string>
+    <string name="settings_theme">Apparence</string>
+    <string name="settings_duplicata_default">Marquer « DUPLICATA » par défaut</string>
+    <string name="settings_backup_title">Sauvegarde et restauration</string>
+    <string name="settings_export_json">Exporter une sauvegarde JSON</string>
+    <string name="settings_import_json">Restaurer depuis un JSON</string>
+    <string name="settings_trash_title">Corbeille (30 jours)</string>
+
+    <!-- Trash -->
+    <string name="trash_title">Corbeille</string>
+    <string name="trash_empty_title">Corbeille vide</string>
+    <string name="trash_empty_desc">Les dossiers et lots supprimés sont conservés 30 jours avant effacement définitif.</string>
+    <string name="trash_empty_all">Vider la corbeille</string>
+
+    <!-- Import -->
+    <string name="import_title">Nouveau lot</string>
+    <string name="import_mode_mikhmon">Texte Mikhmon</string>
+    <string name="import_mode_file">TXT / CSV</string>
+    <string name="import_mode_codes">Liste simple</string>
+    <string name="import_pick_file">Choisir un fichier TXT ou CSV</string>
+
+    <!-- Errors -->
+    <string name="error_generic">Une erreur est survenue.</string>
+    <string name="error_pdf_missing">Le fichier PDF est introuvable sur le téléphone.</string>
+    <string name="error_no_app_share">Aucune application trouvée pour partager ce PDF.</string>
+</resources>

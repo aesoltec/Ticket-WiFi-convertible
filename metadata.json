@@ -1,0 +1,6 @@
+{
+  "name": "Ticket",
+  "description": "Conversion hors ligne de tickets Wi-Fi Mikhmon / MikroTik en PDF A4 prêts à imprimer et archivage local.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
