@@ -147,3 +147,44 @@ data class StatusCount(
     val status: TicketStatus,
     val count: Int,
 )
+
+@Entity(
+    tableName = "print_history",
+    foreignKeys = [
+        ForeignKey(
+            entity = LotEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["lotId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["lotId"]),
+        Index(value = ["printedAt"]),
+    ]
+)
+data class PrintHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val lotId: Long,
+    val printedAt: Long = System.currentTimeMillis(),
+    val ticketCount: Int = 0,
+    val isDuplicata: Boolean = false,
+    val label: String = "",
+    val ticketNumbersSummary: String = "",
+)
+
+data class PrintHistoryWithLot(
+    val id: Long,
+    val lotId: Long,
+    val wifiId: Long,
+    val wifiName: String,
+    val lotName: String,
+    val duration: String,
+    val price: String,
+    val currency: String,
+    val printedAt: Long,
+    val ticketCount: Int,
+    val isDuplicata: Boolean,
+    val label: String,
+    val ticketNumbersSummary: String,
+)

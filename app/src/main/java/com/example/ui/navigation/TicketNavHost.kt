@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -44,6 +46,8 @@ import com.example.ui.screens.detail.LotDetailScreen
 import com.example.ui.screens.detail.LotDetailViewModel
 import com.example.ui.screens.folder.WifiFolderScreen
 import com.example.ui.screens.folder.WifiFolderViewModel
+import com.example.ui.screens.history.HistoryScreen
+import com.example.ui.screens.history.HistoryViewModel
 import com.example.ui.screens.home.HomeScreen
 import com.example.ui.screens.home.HomeViewModel
 import com.example.ui.screens.importer.ImportScreen
@@ -57,6 +61,7 @@ import com.example.ui.screens.trash.TrashViewModel
 
 object Routes {
     const val HOME = "home"
+    const val HISTORY = "history"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
     const val TRASH = "trash"
@@ -87,6 +92,13 @@ private val topLevelDestinations = listOf(
         selectedIcon = Icons.Filled.Home,
         unselectedIcon = Icons.Outlined.Home,
         testTag = "nav_home",
+    ),
+    TopLevelDestination(
+        route = Routes.HISTORY,
+        label = "Historique",
+        selectedIcon = Icons.Filled.History,
+        unselectedIcon = Icons.Outlined.History,
+        testTag = "nav_history",
     ),
     TopLevelDestination(
         route = Routes.SEARCH,
@@ -195,6 +207,14 @@ fun TicketNavHost(repository: TicketRepository) {
                         )
                     }
 
+                    composable(Routes.HISTORY) {
+                        val vm: HistoryViewModel = viewModel(factory = HistoryViewModel.factory(repository))
+                        HistoryScreen(
+                            viewModel = vm,
+                            onOpenLot = { lotId -> navController.navigate(Routes.lotDetail(lotId)) },
+                        )
+                    }
+
                     composable(Routes.SEARCH) {
                         val vm: SearchViewModel = viewModel(factory = SearchViewModel.factory(repository))
                         SearchScreen(
@@ -270,6 +290,9 @@ fun TicketNavHost(repository: TicketRepository) {
                                 navController.navigate(Routes.lotDetail(lotId)) {
                                     popUpTo(Routes.HOME) { saveState = false }
                                 }
+                            },
+                            onGoHome = {
+                                navController.popBackStack(Routes.HOME, inclusive = false)
                             },
                         )
                     }

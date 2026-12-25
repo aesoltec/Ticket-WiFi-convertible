@@ -8,9 +8,11 @@ import com.example.data.local.LotWithWifi
 import com.example.data.local.StatusCount
 import com.example.data.local.TicketEntity
 import com.example.data.local.TicketStatus
+import com.example.data.local.UserSettings
 import com.example.data.repository.TicketRepository
 import com.example.domain.model.PdfTemplate
 import com.example.domain.pdf.PdfProgress
+import com.example.domain.pdf.PrintPolicy
 import com.example.domain.util.FormatUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -47,6 +49,12 @@ data class LotDetailUiState(
 
     val totalPages: Int
         get() = template.pageCount(tickets.size)
+
+    val mainPrintableTickets: List<TicketEntity>
+        get() = PrintPolicy.selectTicketsForMainPrint(tickets)
+
+    val isMainPrintReprint: Boolean
+        get() = PrintPolicy.isReprintForLot(lot?.printCount ?: 0)
 }
 
 class LotDetailViewModel(
@@ -62,6 +70,8 @@ class LotDetailViewModel(
     private val errorFlow = MutableStateFlow<String?>(null)
 
     private var activeJob: Job? = null
+    private var pendingPrintIsDuplicata: Boolean = false
+    private var pendingPrintLabel: String = "Impression principale"
 
     val uiState: StateFlow<LotDetailUiState> = combine(
         repository.observeLotWithWifi(lotId),
@@ -79,7 +89,7 @@ class LotDetailViewModel(
         val tickets = values[1] as List<TicketEntity>
         @Suppress("UNCHECKED_CAST")
         val counts = values[2] as List<StatusCount>
-        val settings = values[3] as com.example.data.local.UserSettings
+        val settings = values[3] as UserSettings
         @Suppress("UNCHECKED_CAST")
         val extras = values[4] as List<Any?>
         val error = values[5] as String?
@@ -176,10 +186,83 @@ class LotDetailViewModel(
         }
     }
 
-    fun recordMainPrint() {
+    /**
+     * Prepares the main Print action:
+     * - Excludes VENDU and ANNULE tickets strictly.
+     * - Marks DUPLICATA automatically when lot.printCount > 0.
+     * - Reuses existing PDF only on first print when no tickets were excluded and the PDF exists.
+     */
+    fun prepareMainPrint(
+        onReady: (uri: Uri, fileName: String, ticketIds: List<Long>) -> Unit,
+    ) {
+        val state = uiState.value
+        val lot = state.lot ?: return
+        val printable = PrintPolicy.selectTicketsForMainPrint(state.tickets)
+        if (printable.isEmpty()) {
+            errorFlow.value = "Aucun ticket imprimable : tous les tickets sont vendus ou annulés."
+            return
+        }
+
+        val shouldMarkDuplicata = PrintPolicy.shouldMarkMainPrintDuplicata(
+            printCount = lot.printCount,
+            duplicataOptionEnabled = state.duplicataDefault,
+        )
+        val hasExcluded = printable.size != state.tickets.size
+        val canReuseBasePdf = !shouldMarkDuplicata && !hasExcluded && lot.pdfUri != null && state.pdfExists
+
+        pendingPrintIsDuplicata = shouldMarkDuplicata
+        pendingPrintLabel = if (shouldMarkDuplicata) "Impression principale (DUPLICATA)" else "Impression principale"
+
+        if (canReuseBasePdf) {
+            onReady(
+                Uri.parse(lot.pdfUri!!),
+                lot.pdfFileName ?: "${lot.name}.pdf",
+                printable.map { it.id },
+            )
+            return
+        }
+
+        generateReprintPdf(
+            tickets = printable,
+            isDuplicata = shouldMarkDuplicata,
+            labelSuffix = if (shouldMarkDuplicata) "principale" else "impr",
+            onReady = onReady,
+        )
+    }
+
+    /**
+     * Records a print ONLY when the PrintJob succeeded (neither cancelled nor failed).
+     */
+    fun handlePrintOutcome(
+        printed: Boolean,
+        ticketIds: List<Long>,
+        isDuplicata: Boolean = pendingPrintIsDuplicata,
+        label: String = pendingPrintLabel,
+    ) {
+        if (!printed) {
+            messageFlow.value = "Impression annulée ou échouée : aucune impression enregistrée."
+            return
+        }
         viewModelScope.launch {
-            repository.recordPrint(lotId, null)
-            messageFlow.value = "Impression enregistrée."
+            repository.recordPrint(
+                lotId = lotId,
+                printedTicketIds = ticketIds,
+                isDuplicata = isDuplicata,
+                label = label,
+            )
+            messageFlow.value = "Impression enregistrée (${ticketIds.size} ticket(s))."
+        }
+    }
+
+    fun exportLotCsv(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { repository.exportLotTicketsCsv(lotId, uri) }
+                .onSuccess { stats ->
+                    messageFlow.value = "Export CSV du lot réussi (${stats.rowCount} ticket(s))."
+                }
+                .onFailure {
+                    errorFlow.value = it.localizedMessage ?: "Échec de l'export CSV du lot."
+                }
         }
     }
 
@@ -228,6 +311,18 @@ class LotDetailViewModel(
                     labelSuffix = labelSuffix,
                     onProgress = { progressFlow.value = it },
                 )
+                pendingPrintIsDuplicata = isDuplicata
+                pendingPrintLabel = when (labelSuffix) {
+                    "principale" -> if (isDuplicata) "Impression principale (DUPLICATA)" else "Impression principale"
+                    "impr" -> "Impression principale"
+                    "complet" -> if (isDuplicata) "Réimpression complète (DUPLICATA)" else "Réimpression complète"
+                    "plage" -> if (isDuplicata) "Réimpression plage (DUPLICATA)" else "Réimpression plage"
+                    "selection" -> if (isDuplicata) "Réimpression sélection (DUPLICATA)" else "Réimpression sélection"
+                    else -> if (labelSuffix.startsWith("page")) {
+                        val p = labelSuffix.removePrefix("page")
+                        if (isDuplicata) "Réimpression page $p (DUPLICATA)" else "Réimpression page $p"
+                    } else if (isDuplicata) "Réimpression (DUPLICATA)" else "Réimpression"
+                }
                 onReady(res.uri, res.fileName, tickets.map { it.id })
             } catch (_: CancellationException) {
                 messageFlow.value = "Réimpression annulée."
@@ -237,13 +332,6 @@ class LotDetailViewModel(
                 isGenerating.value = false
                 progressFlow.value = null
             }
-        }
-    }
-
-    fun recordReprint(ticketIds: List<Long>) {
-        viewModelScope.launch {
-            repository.recordPrint(lotId, ticketIds)
-            messageFlow.value = "Réimpression enregistrée (${ticketIds.size} ticket(s))."
         }
     }
 

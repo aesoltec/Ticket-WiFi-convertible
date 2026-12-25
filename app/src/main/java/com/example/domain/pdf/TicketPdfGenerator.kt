@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import androidx.core.content.res.ResourcesCompat
+import com.example.R
 import com.example.data.local.TicketEntity
 import com.example.domain.model.PdfTemplate
 import com.example.domain.util.FormatUtils
@@ -58,15 +60,42 @@ data class PdfGenerationResult(
     val createdAt: Long,
 )
 
-class TicketPdfGenerator(private val context: Context) {
+open class TicketPdfGenerator(private val context: Context) {
 
     companion object {
         private const val MM_TO_PT = 72f / 25.4f
         private const val A4_WIDTH_PT = 595 // 209.9 mm
         private const val A4_HEIGHT_PT = 842 // 297.0 mm
+
+        /**
+         * Disables standard ligatures (liga), contextual ligatures (clig),
+         * and contextual alternates (calt) so voucher codes like "rgzff3d" and "re7fhff"
+         * are never merged into ligature glyphs and extract identically from the PDF.
+         */
+        const val CODE_FONT_FEATURE_SETTINGS = "'liga' off, 'clig' off, 'calt' off"
+
+        fun loadCodeTypeface(context: Context): Typeface {
+            val base = runCatching {
+                ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+            }.getOrNull()
+            return if (base != null) {
+                Typeface.create(base, Typeface.BOLD)
+            } else {
+                Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+        }
+
+        fun createCodePaint(context: Context): Paint {
+            return Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                typeface = loadCodeTypeface(context)
+                fontFeatureSettings = CODE_FONT_FEATURE_SETTINGS
+                textAlign = Paint.Align.CENTER
+            }
+        }
     }
 
-    suspend fun generate(
+    open suspend fun generate(
         request: PdfGenerationRequest,
         onProgress: (PdfProgress) -> Unit = {},
     ): PdfGenerationResult = withContext(Dispatchers.Default) {
@@ -139,7 +168,9 @@ class TicketPdfGenerator(private val context: Context) {
         }
     }
 
-    private class TicketPaints {
+    private class TicketPaints(context: Context) {
+        val codeMonoTypeface: Typeface = loadCodeTypeface(context)
+
         val outerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(32, 38, 37)
             style = Paint.Style.STROKE
@@ -173,7 +204,8 @@ class TicketPdfGenerator(private val context: Context) {
         }
         val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(25, 32, 31)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            typeface = codeMonoTypeface
+            fontFeatureSettings = CODE_FONT_FEATURE_SETTINGS
             textAlign = Paint.Align.RIGHT
         }
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -181,11 +213,7 @@ class TicketPdfGenerator(private val context: Context) {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
         }
-        val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
+        val codePaint = createCodePaint(context)
         val pricePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -210,7 +238,24 @@ class TicketPdfGenerator(private val context: Context) {
         }
     }
 
-    private fun createPaints(): TicketPaints = TicketPaints()
+    private fun createPaints(): TicketPaints = TicketPaints(context)
+
+    internal fun drawPageForCanvas(
+        canvas: Canvas,
+        pageTickets: List<TicketEntity>,
+        pageIndex: Int,
+        totalPages: Int,
+        request: PdfGenerationRequest,
+    ) {
+        drawPage(
+            canvas = canvas,
+            pageTickets = pageTickets,
+            pageIndex = pageIndex,
+            totalPages = totalPages,
+            request = request,
+            paints = createPaints(),
+        )
+    }
 
     private fun drawPage(
         canvas: Canvas,

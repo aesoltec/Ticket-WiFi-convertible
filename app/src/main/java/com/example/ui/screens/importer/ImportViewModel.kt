@@ -6,12 +6,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.WifiEntity
+import com.example.data.repository.CreatedLotOutcome
 import com.example.data.repository.TicketRepository
+import com.example.domain.model.ImportGrouping
+import com.example.domain.model.ImportLotGroup
 import com.example.domain.model.ImportMode
 import com.example.domain.model.ImportPreviewResult
 import com.example.domain.model.PdfTemplate
 import com.example.domain.parser.TicketTextParser
 import com.example.domain.pdf.PdfProgress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,9 +44,34 @@ data class ImportUiState(
     val isAnalyzing: Boolean = false,
     val isSaving: Boolean = false,
     val pdfProgress: PdfProgress? = null,
+    val progressLabel: String = "Enregistrement et génération du PDF…",
+    val savedOutcomes: List<CreatedLotOutcome>? = null,
     val error: String? = null,
     val warningMessage: String? = null,
-)
+) {
+    /**
+     * Computes filtered lot groups respecting the duplicate exclusion checkboxes
+     * and fallback metadata fields.
+     */
+    fun computeFilteredGroups(): List<ImportLotGroup> {
+        val prev = preview ?: return emptyList()
+        val existingSet = prev.existingInDb.map { it.lowercase() }.toSet()
+        val seen = mutableSetOf<String>()
+        val filtered = prev.detectedTickets.filter { ticket ->
+            val key = ticket.code.trim().lowercase()
+            if (skipExistingInDb && key in existingSet) return@filter false
+            if (skipDuplicatesInBatch && !seen.add(key)) return@filter false
+            true
+        }
+        return ImportGrouping.groupTickets(
+            tickets = filtered,
+            fallbackWifiName = wifiName,
+            fallbackDuration = duration,
+            fallbackPrice = price,
+            fallbackCurrency = currency,
+        )
+    }
+}
 
 class ImportViewModel(
     private val initialWifiName: String?,
@@ -52,13 +81,11 @@ class ImportViewModel(
     private val _uiState = MutableStateFlow(ImportUiState(wifiName = initialWifiName.orEmpty()))
     val uiState: StateFlow<ImportUiState> = _uiState.asStateFlow()
 
-    private var activeCodesCache: Set<String> = emptySet()
     private var saveJob: Job? = null
 
     init {
         viewModelScope.launch {
             val settings = repository.userSettings.first()
-            activeCodesCache = withContext(Dispatchers.IO) { repository.getAllActiveCodes() }
             _uiState.update {
                 it.copy(
                     currency = settings.defaultCurrency,
@@ -74,7 +101,7 @@ class ImportViewModel(
     }
 
     fun setMode(mode: ImportMode) {
-        _uiState.update { it.copy(mode = mode, preview = null, error = null) }
+        _uiState.update { it.copy(mode = mode, preview = null, savedOutcomes = null, error = null) }
     }
 
     fun setRawText(text: String) {
@@ -163,11 +190,9 @@ class ImportViewModel(
         }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isAnalyzing = true, error = null) }
+            _uiState.update { it.copy(isAnalyzing = true, error = null, savedOutcomes = null) }
             val result = withContext(Dispatchers.Default) {
-                // Refresh cache on IO for accuracy
                 val dbCodes = withContext(Dispatchers.IO) { repository.getAllActiveCodes() }
-                activeCodesCache = dbCodes
 
                 when (state.mode) {
                     ImportMode.MIKHMON -> TicketTextParser.parseMikhmon(
@@ -215,60 +240,61 @@ class ImportViewModel(
     }
 
     fun editAgain() {
-        _uiState.update { it.copy(preview = null, error = null) }
+        _uiState.update { it.copy(preview = null, error = null, savedOutcomes = null) }
     }
 
     fun saveAndGenerate(
         generatePdfNow: Boolean,
-        onSaved: (lotId: Long) -> Unit,
+        onSingleLotReady: (lotId: Long) -> Unit,
     ) {
         val state = _uiState.value
-        val preview = state.preview ?: run {
-            _uiState.update { it.copy(error = "Analysez d'abord les codes avant d'enregistrer.") }
+        val groups = state.computeFilteredGroups()
+        if (groups.isEmpty()) {
+            _uiState.update { it.copy(error = "Aucun ticket restant après exclusion des doublons.") }
             return
         }
-        if (state.wifiName.isBlank()) {
-            _uiState.update { it.copy(error = "Veuillez saisir le nom du Wi-Fi.") }
-            return
-        }
-
-        val normalizedExisting = preview.existingInDb.map { it.lowercase() }.toSet()
-        val seen = mutableSetOf<String>()
-        val filtered = preview.detectedTickets.filter { ticket ->
-            val key = ticket.code.trim().lowercase()
-            if (state.skipExistingInDb && key in normalizedExisting) return@filter false
-            if (state.skipDuplicatesInBatch && !seen.add(key)) return@filter false
-            true
-        }
-
-        if (filtered.isEmpty()) {
-            _uiState.update {
-                it.copy(error = "Aucun ticket restant après exclusion des doublons.")
-            }
+        val missingWifi = groups.any { it.wifiName.isBlank() }
+        if (missingWifi) {
+            _uiState.update { it.copy(error = "Veuillez saisir le nom du Wi-Fi pour les tickets sans nom détecté.") }
             return
         }
 
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, pdfProgress = null, error = null) }
+            _uiState.update {
+                it.copy(
+                    isSaving = true,
+                    pdfProgress = null,
+                    progressLabel = if (groups.size > 1) "Enregistrement de ${groups.size} lots…" else "Enregistrement et génération du PDF…",
+                    error = null,
+                )
+            }
             try {
-                val (lotId, _) = repository.createLotWithTickets(
-                    wifiName = state.wifiName,
-                    lotName = state.lotName,
-                    duration = state.duration,
-                    currency = state.currency,
-                    price = state.price,
+                val outcomes = repository.createLotsFromGroups(
+                    groups = groups,
+                    baseLotName = state.lotName,
                     note = state.note,
                     template = state.template,
-                    drafts = filtered,
                     generatePdfNow = generatePdfNow,
-                    onPdfProgress = { progress ->
-                        _uiState.update { it.copy(pdfProgress = progress) }
+                    onPdfProgress = { idx, total, progress ->
+                        val label = if (total > 1) {
+                            "PDF lot $idx / $total…"
+                        } else {
+                            "Génération du PDF A4…"
+                        }
+                        _uiState.update { it.copy(pdfProgress = progress, progressLabel = label) }
                     },
                 )
                 _uiState.update { it.copy(isSaving = false, pdfProgress = null) }
-                onSaved(lotId)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+
+                val hasPdfFailure = outcomes.any { generatePdfNow && !it.pdfGenerated }
+                if (outcomes.size == 1 && !hasPdfFailure) {
+                    onSingleLotReady(outcomes.first().lotId)
+                } else {
+                    // Show outcomes summary so user can open any lot or regenerate failed PDFs without re-importing
+                    _uiState.update { it.copy(savedOutcomes = outcomes) }
+                }
+            } catch (_: CancellationException) {
                 _uiState.update {
                     it.copy(isSaving = false, pdfProgress = null, warningMessage = "Opération interrompue.")
                 }
@@ -278,6 +304,54 @@ class ImportViewModel(
                         isSaving = false,
                         pdfProgress = null,
                         error = e.localizedMessage ?: "Erreur lors de l'enregistrement.",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Regenerates the PDF for a lot that was already saved atomically in Room,
+     * without re-importing its tickets.
+     */
+    fun regenerateOutcomePdf(lotId: Long) {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSaving = true,
+                    pdfProgress = null,
+                    progressLabel = "Régénération du PDF…",
+                    error = null,
+                )
+            }
+            try {
+                repository.regenerateLotPdf(
+                    lotId = lotId,
+                    templateOverride = _uiState.value.template,
+                    onProgress = { p -> _uiState.update { it.copy(pdfProgress = p) } },
+                )
+                _uiState.update { current ->
+                    current.copy(
+                        isSaving = false,
+                        pdfProgress = null,
+                        savedOutcomes = current.savedOutcomes?.map { o ->
+                            if (o.lotId == lotId) o.copy(pdfGenerated = true, pdfError = null, pdfCancelled = false)
+                            else o
+                        },
+                        warningMessage = "PDF régénéré avec succès.",
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(isSaving = false, pdfProgress = null, warningMessage = "Régénération annulée.")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        pdfProgress = null,
+                        error = e.localizedMessage ?: "Échec de la régénération du PDF.",
                     )
                 }
             }

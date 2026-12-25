@@ -1,6 +1,8 @@
 package com.example.ui.screens.detail
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
@@ -106,6 +109,12 @@ fun LotDetailScreen(
     var showNoteDialog by remember { mutableStateOf(false) }
     var noteDraft by remember { mutableStateOf("") }
 
+    val exportLotCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) viewModel.exportLotCsv(uri)
+    }
+
     LaunchedEffect(state.message, state.error) {
         val msg = state.error ?: state.message
         if (msg != null) {
@@ -142,6 +151,18 @@ fun LotDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            val lot = state.lot
+                            val safeWifi = FormatUtils.sanitizeFileSegment(lot?.wifiName ?: "Wifi", "Wifi")
+                            val safeLot = FormatUtils.sanitizeFileSegment(lot?.name ?: "Lot", "Lot")
+                            exportLotCsvLauncher.launch("${safeWifi}_${safeLot}_${FormatUtils.formatPdfTimestamp()}.csv")
+                        },
+                        enabled = state.lot != null && state.tickets.isNotEmpty(),
+                        modifier = Modifier.testTag("lot_export_csv_button"),
+                    ) {
+                        Icon(Icons.Outlined.FileDownload, contentDescription = "Exporter le lot en CSV")
+                    }
                     IconButton(
                         onClick = {
                             noteDraft = state.lot?.note.orEmpty()
@@ -257,18 +278,19 @@ fun LotDetailScreen(
                                     ) {
                                         Button(
                                             onClick = {
-                                                val uriStr = lot.pdfUri
-                                                if (uriStr != null && state.pdfExists) {
+                                                viewModel.prepareMainPrint { uri, fileName, ticketIds ->
                                                     val ok = PdfFileManager.printPdf(
                                                         context = context,
-                                                        uri = Uri.parse(uriStr),
-                                                        jobName = lot.pdfFileName ?: lot.name,
-                                                        fileName = lot.pdfFileName ?: "${lot.name}.pdf",
-                                                        onFinished = { viewModel.recordMainPrint() },
+                                                        uri = uri,
+                                                        jobName = fileName,
+                                                        fileName = fileName,
+                                                        onFinished = { printed ->
+                                                            viewModel.handlePrintOutcome(printed, ticketIds)
+                                                        },
                                                     )
-                                                    if (!ok) viewModel.regeneratePdf()
-                                                } else {
-                                                    viewModel.regeneratePdf()
+                                                    if (!ok) {
+                                                        viewModel.handlePrintOutcome(false, ticketIds)
+                                                    }
                                                 }
                                             },
                                             shape = RoundedCornerShape(12.dp),
@@ -278,13 +300,13 @@ fun LotDetailScreen(
                                                 .testTag("lot_print_button"),
                                         ) {
                                             Icon(
-                                                if (state.pdfExists) Icons.Outlined.Print else Icons.Outlined.Refresh,
+                                                Icons.Outlined.Print,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp),
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                if (state.pdfExists) "Imprimer" else "Régénérer",
+                                                if (state.isMainPrintReprint) "Réimprimer" else "Imprimer",
                                                 maxLines = 1,
                                             )
                                         }
@@ -547,13 +569,16 @@ fun LotDetailScreen(
             onPrint = { tickets, isDuplicata, suffix ->
                 showReprintSheet = false
                 viewModel.generateReprintPdf(tickets, isDuplicata, suffix) { uri, fileName, ids ->
-                    PdfFileManager.printPdf(
+                    val ok = PdfFileManager.printPdf(
                         context = context,
                         uri = uri,
                         jobName = fileName,
                         fileName = fileName,
-                        onFinished = { viewModel.recordReprint(ids) },
+                        onFinished = { printed -> viewModel.handlePrintOutcome(printed, ids) },
                     )
+                    if (!ok) {
+                        viewModel.handlePrintOutcome(false, ids)
+                    }
                 }
             },
             onShare = { tickets, isDuplicata, suffix ->

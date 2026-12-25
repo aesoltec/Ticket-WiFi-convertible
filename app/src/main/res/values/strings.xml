@@ -5,6 +5,7 @@
 
     <!-- Navigation -->
     <string name="nav_home">Accueil</string>
+    <string name="nav_history">Historique</string>
     <string name="nav_search">Recherche</string>
     <string name="nav_settings">Réglages</string>
 

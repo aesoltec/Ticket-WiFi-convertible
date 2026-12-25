@@ -29,7 +29,10 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -95,6 +98,24 @@ fun SettingsScreen(
         if (uri != null) {
             pendingRestoreUri = uri
         }
+    }
+
+    val exportLotsCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) viewModel.exportLotsCsv(uri)
+    }
+
+    val exportHistoryCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) viewModel.exportPrintHistoryCsv(uri)
+    }
+
+    val exportTicketsCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) viewModel.exportAllTicketsCsv(uri)
     }
 
     LaunchedEffect(state.message, state.error) {
@@ -306,6 +327,62 @@ fun SettingsScreen(
                             Icon(Icons.Outlined.Restore, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Restaurer depuis un fichier JSON")
+                        }
+                    }
+                }
+
+                // CSV Export for External Analysis
+                item {
+                    SettingsCard(title = "Export CSV (analyse externe)") {
+                        Text(
+                            text = "Exportez vos lots, l'historique d'impression ou tous les tickets au format CSV compatible Excel et LibreOffice (UTF-8, séparateur point-virgule).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                exportLotsCsvLauncher.launch("Ticket_Lots_${FormatUtils.formatPdfTimestamp()}.csv")
+                            },
+                            enabled = !state.isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("settings_export_lots_csv_button"),
+                        ) {
+                            Icon(Icons.Outlined.Inventory2, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Exporter les lots en CSV")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                exportHistoryCsvLauncher.launch("Ticket_Historique_Impressions_${FormatUtils.formatPdfTimestamp()}.csv")
+                            },
+                            enabled = !state.isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("settings_export_history_csv_button"),
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Exporter l'historique d'impression (CSV)")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                exportTicketsCsvLauncher.launch("Ticket_Codes_${FormatUtils.formatPdfTimestamp()}.csv")
+                            },
+                            enabled = !state.isBusy,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("settings_export_tickets_csv_button"),
+                        ) {
+                            Icon(Icons.Outlined.TableChart, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Exporter tous les tickets en CSV")
                         }
                     }
                 }

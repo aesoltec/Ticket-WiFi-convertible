@@ -66,14 +66,20 @@ fun ReprintBottomSheet(
     var rangeText by remember { mutableStateOf("1 à ${minOf(10, state.tickets.size)}") }
     var isDuplicata by remember(state.duplicataDefault) { mutableStateOf(state.duplicataDefault) }
     var includeSoldTickets by remember { mutableStateOf(false) }
+    var includeCancelledTickets by remember { mutableStateOf(false) }
 
     val totalPages = state.totalPages.coerceAtLeast(1)
     val rawSubset = remember(scope, pageNumber, rangeText, state.tickets, state.selectedTicketIds) {
         computeSubset(scope, pageNumber, rangeText)
     }
     val soldCount = remember(rawSubset) { rawSubset.count { it.status == TicketStatus.VENDU } }
-    val finalTickets = remember(rawSubset, includeSoldTickets) {
-        if (includeSoldTickets) rawSubset else rawSubset.filter { it.status != TicketStatus.VENDU }
+    val cancelledCount = remember(rawSubset) { rawSubset.count { it.status == TicketStatus.ANNULE } }
+    val finalTickets = remember(rawSubset, includeSoldTickets, includeCancelledTickets) {
+        com.example.domain.pdf.PrintPolicy.filterReprintTickets(
+            rawTickets = rawSubset,
+            includeSold = includeSoldTickets,
+            includeCancelled = includeCancelledTickets,
+        )
     }
     val suffix = when (scope) {
         ReprintScope.ALL -> "complet"
@@ -225,6 +231,62 @@ fun ReprintBottomSheet(
                             )
                             Text(
                                 text = "Inclure quand même les tickets vendus",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Cancelled tickets warning & exclusion by default
+            if (cancelledCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "$cancelledCount ticket(s) annulé(s) détecté(s)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        Text(
+                            text = "Les tickets marqués « Annulé » sont exclus par défaut et leur statut ne sera jamais modifié.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { includeCancelledTickets = !includeCancelledTickets },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = includeCancelledTickets,
+                                onCheckedChange = { includeCancelledTickets = it },
+                                modifier = Modifier.testTag("reprint_include_cancelled_checkbox"),
+                            )
+                            Text(
+                                text = "Inclure quand même les tickets annulés",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                             )

@@ -10,9 +10,72 @@ import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
+import android.print.PrintJob
+import android.print.PrintJobInfo
 import android.print.PrintManager
-import java.io.FileInputStream
+import com.example.data.local.TicketEntity
+import com.example.data.local.TicketStatus
 import java.io.FileOutputStream
+
+/**
+ * Pure, testable policy helpers governing print/reprint eligibility and PrintJob recording.
+ */
+object PrintPolicy {
+
+    /**
+     * Records a print only when write finished successfully AND the PrintJob is neither cancelled nor failed.
+     */
+    fun shouldRecordPrint(
+        writeCompleted: Boolean,
+        writeCancelled: Boolean,
+        writeFailed: Boolean,
+        jobCancelled: Boolean,
+        jobFailed: Boolean,
+        jobState: Int? = null,
+    ): Boolean {
+        if (!writeCompleted || writeCancelled || writeFailed) return false
+        if (jobCancelled || jobFailed) return false
+        if (jobState == PrintJobInfo.STATE_CANCELED || jobState == PrintJobInfo.STATE_FAILED) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Main Print button MUST exclude sold (VENDU) and cancelled (ANNULE) tickets.
+     */
+    fun selectTicketsForMainPrint(tickets: List<TicketEntity>): List<TicketEntity> {
+        return tickets.filter { it.status != TicketStatus.VENDU && it.status != TicketStatus.ANNULE }
+    }
+
+    /**
+     * Any print after the first successful print is a reprint.
+     */
+    fun isReprintForLot(printCount: Int): Boolean = printCount > 0
+
+    /**
+     * Marks DUPLICATA on main Print button reprints ONLY when the DUPLICATA option is enabled.
+     */
+    fun shouldMarkMainPrintDuplicata(printCount: Int, duplicataOptionEnabled: Boolean): Boolean =
+        isReprintForLot(printCount) && duplicataOptionEnabled
+
+    /**
+     * Reprint excludes SOLD and CANCELLED tickets by default unless explicitly opted in.
+     */
+    fun filterReprintTickets(
+        rawTickets: List<TicketEntity>,
+        includeSold: Boolean = false,
+        includeCancelled: Boolean = false,
+    ): List<TicketEntity> {
+        return rawTickets.filter { ticket ->
+            when (ticket.status) {
+                TicketStatus.VENDU -> includeSold
+                TicketStatus.ANNULE -> includeCancelled
+                TicketStatus.DISPONIBLE, TicketStatus.IMPRIME -> true
+            }
+        }
+    }
+}
 
 object PdfFileManager {
 
@@ -65,6 +128,8 @@ object PdfFileManager {
 
     /**
      * Sends the PDF directly to Android's native PrintManager in A4 portrait.
+     * Invokes [onFinished] with `true` ONLY if writing succeeded and the PrintJob
+     * is neither cancelled nor failed.
      */
     fun printPdf(
         context: Context,
@@ -79,6 +144,28 @@ object PdfFileManager {
             .setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME)
             .build()
 
+        var printJobRef: PrintJob? = null
+        var writeCompleted = false
+        var writeCancelled = false
+        var writeFailed = false
+        var resultDelivered = false
+
+        fun deliverResult() {
+            if (resultDelivered) return
+            resultDelivered = true
+            val job = printJobRef
+            val jobState = runCatching { job?.info?.state }.getOrNull()
+            val ok = PrintPolicy.shouldRecordPrint(
+                writeCompleted = writeCompleted,
+                writeCancelled = writeCancelled,
+                writeFailed = writeFailed,
+                jobCancelled = runCatching { job?.isCancelled == true }.getOrDefault(false),
+                jobFailed = runCatching { job?.isFailed == true }.getOrDefault(false),
+                jobState = jobState,
+            )
+            onFinished?.invoke(ok)
+        }
+
         val adapter = object : PrintDocumentAdapter() {
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
@@ -88,6 +175,7 @@ object PdfFileManager {
                 extras: Bundle?,
             ) {
                 if (cancellationSignal?.isCanceled == true) {
+                    writeCancelled = true
                     callback.onLayoutCancelled()
                     return
                 }
@@ -109,6 +197,7 @@ object PdfFileManager {
                             val buffer = ByteArray(16 * 1024)
                             while (true) {
                                 if (cancellationSignal?.isCanceled == true) {
+                                    writeCancelled = true
                                     callback.onWriteCancelled()
                                     return
                                 }
@@ -119,24 +208,33 @@ object PdfFileManager {
                             output.flush()
                         }
                     } ?: run {
+                        writeFailed = true
                         callback.onWriteFailed("Impossible de lire le fichier PDF.")
                         return
                     }
+                    writeCompleted = true
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
+                    writeFailed = true
                     callback.onWriteFailed(e.localizedMessage ?: "Erreur lors de l'impression.")
                 }
             }
 
             override fun onFinish() {
-                onFinished?.invoke(true)
+                deliverResult()
             }
         }
 
         return try {
-            printManager.print(jobName, adapter, attributes)
-            true
+            printJobRef = printManager.print(jobName, adapter, attributes)
+            if (printJobRef == null) {
+                onFinished?.invoke(false)
+                false
+            } else {
+                true
+            }
         } catch (_: Exception) {
+            onFinished?.invoke(false)
             false
         }
     }

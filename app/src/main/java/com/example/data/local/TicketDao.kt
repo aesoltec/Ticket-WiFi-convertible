@@ -221,11 +221,72 @@ interface TicketDao {
     @Query("UPDATE tickets SET status = :status WHERE id IN (:ticketIds)")
     suspend fun updateTicketsStatus(ticketIds: List<Long>, status: TicketStatus)
 
-    @Query("UPDATE tickets SET status = :newStatus WHERE id IN (:ticketIds) AND status != :excludedStatus")
-    suspend fun updateTicketsStatusExcept(ticketIds: List<Long>, newStatus: TicketStatus, excludedStatus: TicketStatus)
+    @Query("UPDATE tickets SET status = :newStatus WHERE id IN (:ticketIds) AND status = :onlyFromStatus")
+    suspend fun updateTicketsStatusIfCurrently(
+        ticketIds: List<Long>,
+        newStatus: TicketStatus,
+        onlyFromStatus: TicketStatus,
+    )
 
-    @Query("UPDATE tickets SET status = :newStatus WHERE lotId = :lotId AND status != 'VENDU' AND status != 'ANNULE'")
+    @Query("UPDATE tickets SET status = :newStatus WHERE lotId = :lotId AND status = 'DISPONIBLE'")
     suspend fun markAvailableTicketsPrinted(lotId: Long, newStatus: TicketStatus = TicketStatus.IMPRIME)
+
+    /**
+     * Atomically creates or reuses the Wifi folder, creates the Lot, and inserts all Tickets.
+     * Any failure rolls back the entire transaction so no orphan Wifi/Lot is left behind.
+     */
+    @Transaction
+    suspend fun insertWifiLotAndTicketsTransaction(
+        wifiName: String,
+        folderPrefix: String,
+        lotName: String,
+        duration: String,
+        price: String,
+        priceValue: Double,
+        currency: String,
+        note: String,
+        templateKey: String,
+        createdAt: Long,
+        tickets: List<TicketEntity>,
+    ): Long {
+        val existingWifi = findWifiByName(wifiName)
+        val wifiId = if (existingWifi != null) {
+            if (existingWifi.isTrashed) {
+                restoreWifi(existingWifi.id)
+            }
+            existingWifi.id
+        } else {
+            insertWifi(
+                WifiEntity(
+                    name = wifiName,
+                    folderPrefix = folderPrefix,
+                    createdAt = createdAt,
+                )
+            )
+        }
+
+        val lotId = insertLot(
+            LotEntity(
+                wifiId = wifiId,
+                name = lotName,
+                duration = duration,
+                price = price,
+                priceValue = priceValue,
+                currency = currency,
+                createdAt = createdAt,
+                ticketCount = tickets.size,
+                printCount = 0,
+                note = note,
+                templateKey = templateKey,
+            )
+        )
+
+        val boundTickets = tickets.map { it.copy(lotId = lotId) }
+        boundTickets.chunked(500).forEach { chunk ->
+            insertTickets(chunk)
+        }
+        return lotId
+    }
 
     // ---------- GLOBAL SEARCH ----------
 
@@ -257,6 +318,45 @@ interface TicketDao {
         toMillis: Long?,
     ): Flow<List<TicketSearchResult>>
 
+    @Query("SELECT * FROM tickets WHERE id IN (:ticketIds) ORDER BY number ASC")
+    suspend fun getTicketsByIds(ticketIds: List<Long>): List<TicketEntity>
+
+    // ---------- PRINT HISTORY ----------
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPrintHistory(entry: PrintHistoryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPrintHistoryReplace(entries: List<PrintHistoryEntity>)
+
+    @Query("""
+        SELECT h.id, h.lotId, l.wifiId, w.name AS wifiName, l.name AS lotName,
+               l.duration, l.price, l.currency, h.printedAt, h.ticketCount,
+               h.isDuplicata, h.label, h.ticketNumbersSummary
+        FROM print_history h
+        INNER JOIN lots l ON l.id = h.lotId
+        INNER JOIN wifis w ON w.id = l.wifiId
+        ORDER BY h.printedAt DESC, h.id DESC
+    """)
+    fun observePrintHistory(): Flow<List<PrintHistoryWithLot>>
+
+    @Query("""
+        SELECT h.id, h.lotId, l.wifiId, w.name AS wifiName, l.name AS lotName,
+               l.duration, l.price, l.currency, h.printedAt, h.ticketCount,
+               h.isDuplicata, h.label, h.ticketNumbersSummary
+        FROM print_history h
+        INNER JOIN lots l ON l.id = h.lotId
+        INNER JOIN wifis w ON w.id = l.wifiId
+        ORDER BY h.printedAt DESC, h.id DESC
+    """)
+    suspend fun getAllPrintHistoryWithLotOnce(): List<PrintHistoryWithLot>
+
+    @Query("SELECT * FROM print_history ORDER BY id ASC")
+    suspend fun getAllPrintHistoryOnce(): List<PrintHistoryEntity>
+
+    @Query("DELETE FROM print_history")
+    suspend fun deleteAllPrintHistory()
+
     // ---------- BACKUP TRANSACTION ----------
 
     @Query("DELETE FROM tickets")
@@ -273,7 +373,9 @@ interface TicketDao {
         wifis: List<WifiEntity>,
         lots: List<LotEntity>,
         tickets: List<TicketEntity>,
+        printHistory: List<PrintHistoryEntity> = emptyList(),
     ) {
+        deleteAllPrintHistory()
         deleteAllTickets()
         deleteAllLots()
         deleteAllWifis()
@@ -282,6 +384,11 @@ interface TicketDao {
         // Batch insert tickets in chunks of 500 to avoid SQLite bind limit
         tickets.chunked(500).forEach { chunk ->
             insertTicketsReplace(chunk)
+        }
+        if (printHistory.isNotEmpty()) {
+            printHistory.chunked(500).forEach { chunk ->
+                insertPrintHistoryReplace(chunk)
+            }
         }
     }
 }

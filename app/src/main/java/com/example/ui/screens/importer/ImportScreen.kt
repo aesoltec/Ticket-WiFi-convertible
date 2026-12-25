@@ -89,6 +89,7 @@ fun ImportScreen(
     viewModel: ImportViewModel,
     onBack: () -> Unit,
     onLotCreated: (Long) -> Unit,
+    onGoHome: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -137,6 +138,18 @@ fun ImportScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            val groups = remember(
+                state.preview,
+                state.skipDuplicatesInBatch,
+                state.skipExistingInDb,
+                state.wifiName,
+                state.duration,
+                state.price,
+                state.currency,
+            ) {
+                state.computeFilteredGroups()
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -165,7 +178,17 @@ fun ImportScreen(
                     }
                 }
 
-                if (state.preview == null) {
+                if (state.savedOutcomes != null) {
+                    val outcomes = state.savedOutcomes!!
+                    item {
+                        SavedOutcomesCard(
+                            outcomes = outcomes,
+                            onRegeneratePdf = { lotId -> viewModel.regenerateOutcomePdf(lotId) },
+                            onOpenLot = onLotCreated,
+                            onGoHome = onGoHome,
+                        )
+                    }
+                } else if (state.preview == null) {
                     item {
                         ImportInputCard(
                             state = state,
@@ -216,6 +239,7 @@ fun ImportScreen(
                     item {
                         ImportPreviewDiagnosticsCard(
                             preview = preview,
+                            groups = groups,
                             skipDuplicatesInBatch = state.skipDuplicatesInBatch,
                             skipExistingInDb = state.skipExistingInDb,
                             onToggleSkipBatch = viewModel::setSkipDuplicatesInBatch,
@@ -227,6 +251,7 @@ fun ImportScreen(
                     item {
                         ImportMetadataCard(
                             state = state,
+                            hasMultipleGroups = groups.size > 1,
                             onWifiNameChange = viewModel::setWifiName,
                             onLotNameChange = viewModel::setLotName,
                             onDurationChange = viewModel::setDuration,
@@ -238,31 +263,19 @@ fun ImportScreen(
                     }
 
                     item {
-                        val effectiveCount = remember(
-                            preview,
-                            state.skipDuplicatesInBatch,
-                            state.skipExistingInDb,
-                        ) {
-                            val existingSet = preview.existingInDb.map { it.lowercase() }.toSet()
-                            val seen = mutableSetOf<String>()
-                            preview.detectedTickets.count { ticket ->
-                                val key = ticket.code.trim().lowercase()
-                                if (state.skipExistingInDb && key in existingSet) return@count false
-                                if (state.skipDuplicatesInBatch && !seen.add(key)) return@count false
-                                true
-                            }
-                        }
-                        val pageEstimate = state.template.pageCount(effectiveCount)
+                        val effectiveCount = groups.sumOf { it.tickets.size }
+                        val pageEstimate = groups.sumOf { state.template.pageCount(it.tickets.size) }
+                        val canSave = effectiveCount > 0 && groups.all { it.wifiName.isNotBlank() } && !state.isSaving
 
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = {
                                     viewModel.saveAndGenerate(
                                         generatePdfNow = true,
-                                        onSaved = onLotCreated,
+                                        onSingleLotReady = onLotCreated,
                                     )
                                 },
-                                enabled = effectiveCount > 0 && state.wifiName.isNotBlank() && !state.isSaving,
+                                enabled = canSave,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -272,7 +285,11 @@ fun ImportScreen(
                                 Icon(Icons.Outlined.PictureAsPdf, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Enregistrer & Générer PDF ($effectiveCount • $pageEstimate p.)",
+                                    text = if (groups.size > 1) {
+                                        "Créer ${groups.size} lots & PDF ($effectiveCount • $pageEstimate p.)"
+                                    } else {
+                                        "Enregistrer & Générer PDF ($effectiveCount • $pageEstimate p.)"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -283,10 +300,10 @@ fun ImportScreen(
                                 onClick = {
                                     viewModel.saveAndGenerate(
                                         generatePdfNow = false,
-                                        onSaved = onLotCreated,
+                                        onSingleLotReady = onLotCreated,
                                     )
                                 },
-                                enabled = effectiveCount > 0 && state.wifiName.isNotBlank() && !state.isSaving,
+                                enabled = canSave,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -306,7 +323,7 @@ fun ImportScreen(
 
     if (state.isSaving) {
         PdfProgressDialog(
-            title = "Enregistrement et génération du PDF…",
+            title = state.progressLabel,
             progress = state.pdfProgress,
             onCancel = viewModel::cancelSave,
         )
@@ -462,6 +479,7 @@ private fun ImportInputCard(
 @Composable
 private fun ImportPreviewDiagnosticsCard(
     preview: ImportPreviewResult,
+    groups: List<com.example.domain.model.ImportLotGroup>,
     skipDuplicatesInBatch: Boolean,
     skipExistingInDb: Boolean,
     onToggleSkipBatch: (Boolean) -> Unit,
@@ -513,6 +531,13 @@ private fun ImportPreviewDiagnosticsCard(
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
+                if (groups.size > 1) {
+                    InfoPill(
+                        text = "${groups.size} lots distincts",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
                 if (preview.unrecognizedLines.isNotEmpty()) {
                     InfoPill(
                         text = "${preview.unrecognizedLines.size} non reconnue(s)",
@@ -528,6 +553,51 @@ private fun ImportPreviewDiagnosticsCard(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
+                }
+            }
+
+            if (groups.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .testTag("import_groups_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "${groups.size} lots distincts seront créés :",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        groups.forEachIndexed { idx, group ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. ${group.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${group.tickets.size} ticket(s)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -742,6 +812,7 @@ private fun ImportPreviewDiagnosticsCard(
 @Composable
 private fun ImportMetadataCard(
     state: ImportUiState,
+    hasMultipleGroups: Boolean,
     onWifiNameChange: (String) -> Unit,
     onLotNameChange: (String) -> Unit,
     onDurationChange: (String) -> Unit,
@@ -761,7 +832,18 @@ private fun ImportMetadataCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Informations du lot", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (hasMultipleGroups) "Options communes des lots" else "Informations du lot",
+                style = MaterialTheme.typography.titleMedium,
+            )
+
+            if (hasMultipleGroups) {
+                Text(
+                    text = "Chaque combinaison (Wi-Fi, durée, prix, devise) créera son propre lot. Les champs ci-dessous servent uniquement de valeurs par défaut si un ticket ne les précise pas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             OutlinedTextField(
                 value = state.wifiName,
@@ -876,6 +958,113 @@ private fun ImportMetadataCard(
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+}
+
+@Composable
+private fun SavedOutcomesCard(
+    outcomes: List<com.example.data.repository.CreatedLotOutcome>,
+    onRegeneratePdf: (Long) -> Unit,
+    onOpenLot: (Long) -> Unit,
+    onGoHome: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+            .testTag("import_saved_outcomes_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val anyFailed = outcomes.any { !it.pdfGenerated }
+            Text(
+                text = if (outcomes.size > 1) "${outcomes.size} lots enregistrés en base" else "Lot enregistré en base",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            if (anyFailed) {
+                Text(
+                    text = "Vos tickets sont sauvegardés. Vous pouvez régénérer les PDF manquants sans rien réimporter.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+
+            outcomes.forEach { outcome ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (outcome.pdfGenerated) {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f)
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${outcome.wifiName} — ${outcome.lotName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${outcome.ticketCount} ticket(s) • ${if (outcome.pdfGenerated) "PDF prêt" else "PDF à générer"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { onOpenLot(outcome.lotId) }) {
+                                Text("Ouvrir")
+                            }
+                        }
+                        if (!outcome.pdfGenerated) {
+                            outcome.pdfError?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            Button(
+                                onClick = { onRegeneratePdf(outcome.lotId) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("outcome_regenerate_pdf_${outcome.lotId}"),
+                            ) {
+                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Régénérer le PDF")
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onGoHome,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("outcomes_go_home_button"),
+            ) {
+                Text("Retour à l'accueil")
+            }
         }
     }
 }

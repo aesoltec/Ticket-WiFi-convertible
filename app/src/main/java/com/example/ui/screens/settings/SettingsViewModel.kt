@@ -84,10 +84,53 @@ class SettingsViewModel(private val repository: TicketRepository) : ViewModel() 
             isBusy.value = true
             runCatching { repository.restoreBackup(uri) }
                 .onSuccess { stats ->
-                    message.value = "Restauration réussie : ${stats.wifiCount} Wi-Fi, ${stats.lotCount} lot(s), ${stats.ticketCount} ticket(s)."
+                    val backupNote = stats.safetyBackupFileName?.let { "\nSauvegarde de sécurité créée : $it" }.orEmpty()
+                    message.value = "Restauration réussie : ${stats.wifiCount} Wi-Fi, ${stats.lotCount} lot(s), ${stats.ticketCount} ticket(s).$backupNote"
                 }
                 .onFailure {
                     error.value = it.localizedMessage ?: "Échec de la restauration JSON."
+                }
+            isBusy.value = false
+        }
+    }
+
+    fun exportLotsCsv(uri: Uri) {
+        viewModelScope.launch {
+            isBusy.value = true
+            runCatching { repository.exportLotsCsv(uri) }
+                .onSuccess { stats ->
+                    message.value = "Export CSV des lots réussi (${stats.rowCount} lot(s))."
+                }
+                .onFailure {
+                    error.value = it.localizedMessage ?: "Échec de l'export CSV des lots."
+                }
+            isBusy.value = false
+        }
+    }
+
+    fun exportPrintHistoryCsv(uri: Uri) {
+        viewModelScope.launch {
+            isBusy.value = true
+            runCatching { repository.exportPrintHistoryCsv(uri) }
+                .onSuccess { stats ->
+                    message.value = "Export CSV de l'historique réussi (${stats.rowCount} impression(s))."
+                }
+                .onFailure {
+                    error.value = it.localizedMessage ?: "Échec de l'export CSV de l'historique."
+                }
+            isBusy.value = false
+        }
+    }
+
+    fun exportAllTicketsCsv(uri: Uri) {
+        viewModelScope.launch {
+            isBusy.value = true
+            runCatching { repository.exportAllTicketsCsv(uri) }
+                .onSuccess { stats ->
+                    message.value = "Export CSV des tickets réussi (${stats.rowCount} ticket(s))."
+                }
+                .onFailure {
+                    error.value = it.localizedMessage ?: "Échec de l'export CSV des tickets."
                 }
             isBusy.value = false
         }
