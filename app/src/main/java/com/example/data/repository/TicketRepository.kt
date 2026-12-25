@@ -33,6 +33,7 @@ import com.example.domain.util.FormatUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 data class CreatedLotOutcome(
     val lotId: Long,
@@ -63,6 +64,7 @@ class TicketRepository(
 
     val trashedWifis: Flow<List<WifiEntity>> = dao.observeTrashedWifis()
     val trashedLots: Flow<List<LotWithWifi>> = dao.observeTrashedLots()
+    val allActiveTickets: Flow<List<TicketEntity>> = dao.observeAllActiveTickets()
     val totalTrashCount: Flow<Int> = combine(
         dao.observeTrashedWifiCount(),
         dao.observeTrashedLotCount()
@@ -73,6 +75,12 @@ class TicketRepository(
     suspend fun setDefaultTemplate(template: PdfTemplate) = preferences.setDefaultTemplate(template)
     suspend fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
     suspend fun setDuplicataDefault(enabled: Boolean) = preferences.setDuplicataDefault(enabled)
+    suspend fun setShowPdfBrandFooter(enabled: Boolean) = preferences.setShowPdfBrandFooter(enabled)
+    suspend fun setLowStockThreshold(threshold: Int) = preferences.setLowStockThreshold(threshold)
+    suspend fun setLicenseAccepted(accepted: Boolean) = preferences.setLicenseAccepted(accepted)
+    suspend fun setLicenseReviewPending(pending: Boolean) = preferences.setLicenseReviewPending(pending)
+    suspend fun setPinCredentials(hash: String, salt: String) = preferences.setPinCredentials(hash, salt)
+    suspend fun clearPinCredentials() = preferences.clearPinCredentials()
 
     // ---------- Reads ----------
     fun observeWifiById(wifiId: Long): Flow<WifiEntity?> = dao.observeWifiById(wifiId)
@@ -83,6 +91,8 @@ class TicketRepository(
 
     suspend fun getAllActiveCodes(): Set<String> = dao.getAllActiveCodes().toSet()
 
+    suspend fun hasExistingData(): Boolean = dao.getWifiCountOnce() > 0 || dao.getLotCountOnce() > 0
+
     fun searchTickets(
         query: String,
         wifiId: Long?,
@@ -91,7 +101,29 @@ class TicketRepository(
         status: TicketStatus?,
         fromMillis: Long?,
         toMillis: Long?,
+        limit: Int = 50,
+        offset: Int = 0,
     ): Flow<List<TicketSearchResult>> = dao.searchTickets(
+        query = query.trim(),
+        wifiId = wifiId,
+        duration = duration,
+        price = price,
+        status = status,
+        fromMillis = fromMillis,
+        toMillis = toMillis,
+        limit = limit,
+        offset = offset,
+    )
+
+    fun countSearchTickets(
+        query: String,
+        wifiId: Long?,
+        duration: String?,
+        price: String?,
+        status: TicketStatus?,
+        fromMillis: Long?,
+        toMillis: Long?,
+    ): Flow<Int> = dao.countSearchTickets(
         query = query.trim(),
         wifiId = wifiId,
         duration = duration,
@@ -216,6 +248,8 @@ class TicketRepository(
 
         return try {
             val insertedTickets = dao.getTicketsForLotOnce(lotId)
+            val wifiEntity = dao.findWifiByName(cleanWifi)
+            val showFooter = preferences.settings.first().showPdfBrandFooter
             val result = pdfGenerator.generate(
                 PdfGenerationRequest(
                     wifiName = cleanWifi,
@@ -226,6 +260,11 @@ class TicketRepository(
                     tickets = insertedTickets,
                     template = template,
                     isDuplicata = false,
+                    showBrandFooter = showFooter,
+                    contactPhone = wifiEntity?.contactPhone.orEmpty(),
+                    instructions = wifiEntity?.instructions.orEmpty(),
+                    hotspotUrl = wifiEntity?.hotspotUrl.orEmpty(),
+                    logoPath = wifiEntity?.logoPath.orEmpty(),
                 ),
                 onProgress = onPdfProgress,
             )
@@ -278,6 +317,8 @@ class TicketRepository(
         val tickets = dao.getTicketsForLotOnce(lotId)
         require(tickets.isNotEmpty()) { "Ce lot ne contient aucun ticket." }
         val template = templateOverride ?: PdfTemplate.fromKey(lot.templateKey)
+        val wifiEntity = dao.getWifiById(lot.wifiId)
+        val showFooter = preferences.settings.first().showPdfBrandFooter
 
         val result = pdfGenerator.generate(
             PdfGenerationRequest(
@@ -289,6 +330,11 @@ class TicketRepository(
                 tickets = tickets,
                 template = template,
                 isDuplicata = false,
+                showBrandFooter = showFooter,
+                contactPhone = wifiEntity?.contactPhone.orEmpty(),
+                instructions = wifiEntity?.instructions.orEmpty(),
+                hotspotUrl = wifiEntity?.hotspotUrl.orEmpty(),
+                logoPath = wifiEntity?.logoPath.orEmpty(),
             ),
             onProgress = onProgress,
         )
@@ -313,6 +359,8 @@ class TicketRepository(
         val lot = dao.getLotWithWifiOnce(lotId) ?: error("Lot introuvable.")
         require(selectedTickets.isNotEmpty()) { "Aucun ticket sélectionné pour la réimpression." }
         val template = templateOverride ?: PdfTemplate.fromKey(lot.templateKey)
+        val wifiEntity = dao.getWifiById(lot.wifiId)
+        val showFooter = preferences.settings.first().showPdfBrandFooter
 
         return pdfGenerator.generate(
             PdfGenerationRequest(
@@ -326,6 +374,11 @@ class TicketRepository(
                 isDuplicata = isDuplicata,
                 fileNameSuffix = if (isDuplicata) "DUPLICATA_$labelSuffix" else labelSuffix,
                 saveToTempCache = true,
+                showBrandFooter = showFooter,
+                contactPhone = wifiEntity?.contactPhone.orEmpty(),
+                instructions = wifiEntity?.instructions.orEmpty(),
+                hotspotUrl = wifiEntity?.hotspotUrl.orEmpty(),
+                logoPath = wifiEntity?.logoPath.orEmpty(),
             ),
             onProgress = onProgress,
         )
@@ -385,6 +438,20 @@ class TicketRepository(
         dao.renameWifi(wifiId, clean, FormatUtils.sanitizeFileSegment(clean, "Wifi"))
     }
 
+    suspend fun updateWifiCustomization(
+        wifiId: Long,
+        contactPhone: String,
+        instructions: String,
+        hotspotUrl: String,
+        logoPath: String,
+    ) = dao.updateWifiCustomization(
+        wifiId = wifiId,
+        contactPhone = contactPhone.trim(),
+        instructions = instructions.trim(),
+        hotspotUrl = hotspotUrl.trim(),
+        logoPath = logoPath.trim(),
+    )
+
     suspend fun updateLotNote(lotId: Long, note: String) = dao.updateLotNote(lotId, note.trim())
 
     suspend fun updateTicketStatus(ticketId: Long, status: TicketStatus) =
@@ -394,6 +461,18 @@ class TicketRepository(
         if (ticketIds.isEmpty()) return
         ticketIds.chunked(500).forEach { chunk ->
             dao.updateTicketsStatus(chunk, status)
+        }
+    }
+
+    suspend fun markTicketsSold(
+        ticketIds: List<Long>,
+        soldBy: String,
+        soldAt: Long = System.currentTimeMillis(),
+    ) {
+        if (ticketIds.isEmpty()) return
+        val cleanSeller = soldBy.trim()
+        ticketIds.chunked(500).forEach { chunk ->
+            dao.markTicketsSold(chunk, soldAt = soldAt, soldBy = cleanSeller)
         }
     }
 
@@ -465,7 +544,9 @@ class TicketRepository(
         val lots = dao.getAllLotsOnce()
         val tickets = dao.getAllTicketsOnce()
         val history = dao.getAllPrintHistoryOnce()
-        return backupManager.exportToUri(uri, wifis, lots, tickets, printHistory = history)
+        val stats = backupManager.exportToUri(uri, wifis, lots, tickets, printHistory = history)
+        preferences.setLastBackupAt(stats.exportedAt)
+        return stats
     }
 
     /**

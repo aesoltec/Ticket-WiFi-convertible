@@ -149,9 +149,34 @@ class LotDetailViewModel(
         val ids = selectedIds.value.toList()
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            repository.updateTicketsStatus(ids, status)
+            if (status == TicketStatus.VENDU) {
+                repository.markTicketsSold(ids, soldBy = "")
+            } else {
+                repository.updateTicketsStatus(ids, status)
+            }
             selectedIds.value = emptySet()
             messageFlow.value = "${ids.size} ticket(s) marqué(s) « ${status.labelFr} »."
+        }
+    }
+
+    fun quickSellRange(rangeText: String, soldBy: String) {
+        val nums = FormatUtils.parseNumberRange(rangeText)
+        if (nums.isEmpty()) {
+            errorFlow.value = "Plage invalide. Exemple : 1 à 20 ou 5, 8, 12."
+            return
+        }
+        val targets = uiState.value.tickets.filter { it.number in nums && it.status != TicketStatus.ANNULE }
+        if (targets.isEmpty()) {
+            errorFlow.value = "Aucun ticket vendable dans cette plage (tickets introuvables ou annulés)."
+            return
+        }
+        viewModelScope.launch {
+            repository.markTicketsSold(
+                ticketIds = targets.map { it.id },
+                soldBy = soldBy,
+                soldAt = System.currentTimeMillis(),
+            )
+            messageFlow.value = "${targets.size} ticket(s) marqué(s) Vendu."
         }
     }
 

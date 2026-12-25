@@ -65,6 +65,37 @@ class SettingsViewModel(private val repository: TicketRepository) : ViewModel() 
         viewModelScope.launch { repository.setDuplicataDefault(enabled) }
     }
 
+    fun setShowPdfBrandFooter(enabled: Boolean) {
+        viewModelScope.launch { repository.setShowPdfBrandFooter(enabled) }
+    }
+
+    fun setLowStockThreshold(threshold: Int) {
+        viewModelScope.launch {
+            repository.setLowStockThreshold(threshold.coerceIn(1, 5000))
+            message.value = "Seuil d'alerte de stock mis à jour (${threshold.coerceIn(1, 5000)})."
+        }
+    }
+
+    fun enablePin(pin: String) {
+        if (!com.example.domain.security.PinSecurity.isValidPinFormat(pin)) {
+            error.value = "Le code PIN doit contenir entre 4 et 8 chiffres."
+            return
+        }
+        viewModelScope.launch {
+            val salt = com.example.domain.security.PinSecurity.generateSaltHex()
+            val hash = com.example.domain.security.PinSecurity.hashPin(pin, salt)
+            repository.setPinCredentials(hash, salt)
+            message.value = "Verrouillage par code PIN activé."
+        }
+    }
+
+    fun disablePin() {
+        viewModelScope.launch {
+            repository.clearPinCredentials()
+            message.value = "Verrouillage par code PIN désactivé."
+        }
+    }
+
     fun exportBackup(uri: Uri) {
         viewModelScope.launch {
             isBusy.value = true

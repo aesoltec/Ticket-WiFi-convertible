@@ -1,5 +1,8 @@
 package com.example.ui.screens.folder
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +29,8 @@ import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -39,6 +44,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -57,11 +63,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
 import com.example.data.local.LotWithWifi
 import com.example.domain.util.FormatUtils
 import com.example.ui.components.ConfirmActionDialog
@@ -78,12 +86,35 @@ fun WifiFolderScreen(
     onNewLotForWifi: (String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameValue by remember { mutableStateOf("") }
+    var showCustomizeDialog by remember { mutableStateOf(false) }
+    var customPhone by remember { mutableStateOf("") }
+    var customInstructions by remember { mutableStateOf("") }
+    var customHotspotUrl by remember { mutableStateOf("") }
+    var customLogoPath by remember { mutableStateOf("") }
     var showTrashWifiDialog by remember { mutableStateOf(false) }
     var lotToTrash by remember { mutableStateOf<LotWithWifi?>(null) }
+
+    val logoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val logosDir = File(context.filesDir, "logos").apply { mkdirs() }
+                val dest = File(logosDir, "wifi_${state.wifi?.id ?: "tmp"}_${System.currentTimeMillis()}.img")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (dest.exists() && dest.length() > 0L) {
+                    customLogoPath = dest.absolutePath
+                }
+            }
+        }
+    }
 
     LaunchedEffect(state.message, state.error) {
         val text = state.error ?: state.message
@@ -121,6 +152,19 @@ fun WifiFolderScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            val w = state.wifi
+                            customPhone = w?.contactPhone.orEmpty()
+                            customInstructions = w?.instructions.orEmpty()
+                            customHotspotUrl = w?.hotspotUrl.orEmpty()
+                            customLogoPath = w?.logoPath.orEmpty()
+                            showCustomizeDialog = true
+                        },
+                        modifier = Modifier.testTag("folder_customize_button"),
+                    ) {
+                        Icon(Icons.Outlined.Palette, contentDescription = "Personnaliser le Wi-Fi")
+                    }
                     IconButton(
                         onClick = {
                             renameValue = state.wifi?.name.orEmpty()
@@ -247,6 +291,94 @@ fun WifiFolderScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) { Text("Annuler") }
+            },
+        )
+    }
+
+    if (showCustomizeDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomizeDialog = false },
+            title = { Text("Personnaliser le Wi-Fi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = customPhone,
+                        onValueChange = { customPhone = it },
+                        label = { Text("Téléphone de contact (PDF)") },
+                        placeholder = { Text("ex. +226 ...") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("customize_phone_input"),
+                    )
+                    OutlinedTextField(
+                        value = customInstructions,
+                        onValueChange = { customInstructions = it },
+                        label = { Text("Consignes de connexion (PDF)") },
+                        placeholder = { Text("ex. Connectez-vous puis saisissez le code") },
+                        maxLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("customize_instructions_input"),
+                    )
+                    OutlinedTextField(
+                        value = customHotspotUrl,
+                        onValueChange = { customHotspotUrl = it },
+                        label = { Text("URL portail hotspot (optionnel)") },
+                        placeholder = { Text("ex. http://wifi.local/login") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("customize_hotspot_input"),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                logoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.weight(1f).testTag("customize_pick_logo_button"),
+                        ) {
+                            Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (customLogoPath.isNotBlank()) "Changer logo" else "Ajouter logo")
+                        }
+                        if (customLogoPath.isNotBlank()) {
+                            TextButton(onClick = { customLogoPath = "" }) {
+                                Text("Retirer")
+                            }
+                        }
+                    }
+                    if (customLogoPath.isNotBlank()) {
+                        Text(
+                            text = "Logo local enregistré (hors ligne).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateCustomization(
+                            contactPhone = customPhone,
+                            instructions = customInstructions,
+                            hotspotUrl = customHotspotUrl,
+                            logoPath = customLogoPath,
+                        )
+                        showCustomizeDialog = false
+                    },
+                    modifier = Modifier.testTag("customize_save_button"),
+                ) { Text("Enregistrer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomizeDialog = false }) { Text("Annuler") }
             },
         )
     }

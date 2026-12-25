@@ -28,14 +28,18 @@ data class SearchUiState(
     val durations: List<String> = emptyList(),
     val prices: List<String> = emptyList(),
     val ticketResults: List<TicketSearchResult> = emptyList(),
+    val totalTicketCount: Int = 0,
     val lotResults: List<LotWithWifi> = emptyList(),
     val isLoading: Boolean = true,
-)
+) {
+    val hasMoreTickets: Boolean get() = ticketResults.size < totalTicketCount
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchViewModel(private val repository: TicketRepository) : ViewModel() {
 
     private val filtersFlow = MutableStateFlow(SearchFilters())
+    private val limitFlow = MutableStateFlow(PAGE_SIZE)
 
     private fun dateBounds(filters: SearchFilters): Pair<Long?, Long?> {
         val now = System.currentTimeMillis()
@@ -52,9 +56,25 @@ class SearchViewModel(private val repository: TicketRepository) : ViewModel() {
         }
     }
 
-    private val ticketResultsFlow = filtersFlow.flatMapLatest { f ->
+    private val ticketResultsFlow = combine(filtersFlow, limitFlow) { f, limit -> f to limit }
+        .flatMapLatest { (f, limit) ->
+            val (fromMs, toMs) = dateBounds(f)
+            repository.searchTickets(
+                query = f.query,
+                wifiId = f.wifiId,
+                duration = f.duration,
+                price = f.price,
+                status = f.status,
+                fromMillis = fromMs,
+                toMillis = toMs,
+                limit = limit,
+                offset = 0,
+            )
+        }
+
+    private val ticketCountFlow = filtersFlow.flatMapLatest { f ->
         val (fromMs, toMs) = dateBounds(f)
-        repository.searchTickets(
+        repository.countSearchTickets(
             query = f.query,
             wifiId = f.wifiId,
             duration = f.duration,
@@ -70,8 +90,10 @@ class SearchViewModel(private val repository: TicketRepository) : ViewModel() {
         repository.activeWifis,
         repository.distinctDurations,
         repository.distinctPrices,
-        combine(ticketResultsFlow, repository.allActiveLots) { tickets, lots -> tickets to lots },
-    ) { filters, wifis, durations, prices, (rawTickets, allLots) ->
+        combine(ticketResultsFlow, ticketCountFlow, repository.allActiveLots) { tickets, total, lots ->
+            Triple(tickets, total, lots)
+        },
+    ) { filters, wifis, durations, prices, (rawTickets, totalTickets, allLots) ->
         val (fromMs, toMs) = dateBounds(filters)
         val q = filters.query.trim().lowercase()
 
@@ -113,6 +135,7 @@ class SearchViewModel(private val repository: TicketRepository) : ViewModel() {
             durations = durations.filter { it.isNotBlank() },
             prices = prices.filter { it.isNotBlank() },
             ticketResults = sortedTickets,
+            totalTicketCount = totalTickets,
             lotResults = sortedLots,
             isLoading = false,
         )
@@ -122,16 +145,55 @@ class SearchViewModel(private val repository: TicketRepository) : ViewModel() {
         initialValue = SearchUiState(),
     )
 
-    fun setQuery(query: String) = filtersFlow.update { it.copy(query = query) }
-    fun setWifi(wifiId: Long?) = filtersFlow.update { it.copy(wifiId = wifiId) }
-    fun setPeriod(period: PeriodFilter) = filtersFlow.update { it.copy(period = period) }
-    fun setCustomDateRange(startMillis: Long?, endMillis: Long?) =
+    private fun resetPagination() {
+        limitFlow.value = PAGE_SIZE
+    }
+
+    fun loadMoreTickets() {
+        limitFlow.update { it + PAGE_SIZE }
+    }
+
+    fun setQuery(query: String) {
+        resetPagination()
+        filtersFlow.update { it.copy(query = query) }
+    }
+
+    fun setWifi(wifiId: Long?) {
+        resetPagination()
+        filtersFlow.update { it.copy(wifiId = wifiId) }
+    }
+
+    fun setPeriod(period: PeriodFilter) {
+        resetPagination()
+        filtersFlow.update { it.copy(period = period) }
+    }
+
+    fun setCustomDateRange(startMillis: Long?, endMillis: Long?) {
+        resetPagination()
         filtersFlow.update { it.copy(period = PeriodFilter.CUSTOM, customStartMillis = startMillis, customEndMillis = endMillis) }
-    fun setDuration(duration: String?) = filtersFlow.update { it.copy(duration = duration) }
-    fun setPrice(price: String?) = filtersFlow.update { it.copy(price = price) }
-    fun setStatus(status: TicketStatus?) = filtersFlow.update { it.copy(status = status) }
+    }
+
+    fun setDuration(duration: String?) {
+        resetPagination()
+        filtersFlow.update { it.copy(duration = duration) }
+    }
+
+    fun setPrice(price: String?) {
+        resetPagination()
+        filtersFlow.update { it.copy(price = price) }
+    }
+
+    fun setStatus(status: TicketStatus?) {
+        resetPagination()
+        filtersFlow.update { it.copy(status = status) }
+    }
+
     fun setSort(sort: SortOption) = filtersFlow.update { it.copy(sort = sort) }
-    fun clearFilters() = filtersFlow.update { SearchFilters(query = it.query) }
+
+    fun clearFilters() {
+        resetPagination()
+        filtersFlow.update { SearchFilters(query = it.query) }
+    }
 
     fun updateTicketStatus(ticketId: Long, status: TicketStatus) {
         viewModelScope.launch {
@@ -140,6 +202,8 @@ class SearchViewModel(private val repository: TicketRepository) : ViewModel() {
     }
 
     companion object {
+        const val PAGE_SIZE = 50
+
         fun factory(repository: TicketRepository) = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {

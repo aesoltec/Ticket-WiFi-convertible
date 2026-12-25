@@ -61,6 +61,27 @@ class WifiFolderViewModel(
         }
     }
 
+    fun updateCustomization(
+        contactPhone: String,
+        instructions: String,
+        hotspotUrl: String,
+        logoPath: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repository.updateWifiCustomization(
+                    wifiId = wifiId,
+                    contactPhone = contactPhone,
+                    instructions = instructions,
+                    hotspotUrl = hotspotUrl,
+                    logoPath = logoPath,
+                )
+            }
+                .onSuccess { messageFlow.value = "Personnalisation enregistrée." }
+                .onFailure { errorFlow.value = it.localizedMessage ?: "Erreur lors de l'enregistrement." }
+        }
+    }
+
     fun moveWifiToTrash(onDone: () -> Unit) {
         viewModelScope.launch {
             repository.moveWifiToTrash(wifiId)

@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [WifiEntity::class, LotEntity::class, TicketEntity::class, PrintHistoryEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -42,6 +42,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Wi-Fi customization fields
+                db.execSQL("ALTER TABLE `wifis` ADD COLUMN `contactPhone` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `wifis` ADD COLUMN `instructions` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `wifis` ADD COLUMN `hotspotUrl` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `wifis` ADD COLUMN `logoPath` TEXT NOT NULL DEFAULT ''")
+
+                // Track lots trashed specifically as part of a folder trash (Fix 10)
+                db.execSQL("ALTER TABLE `lots` ADD COLUMN `trashedWithWifi` INTEGER NOT NULL DEFAULT 0")
+
+                // Quick sale metadata on tickets
+                db.execSQL("ALTER TABLE `tickets` ADD COLUMN `soldAt` INTEGER")
+                db.execSQL("ALTER TABLE `tickets` ADD COLUMN `soldBy` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -49,8 +66,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ticket_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration(false)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                 INSTANCE = instance
                 instance

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SelectAll
@@ -108,6 +109,9 @@ fun LotDetailScreen(
     var showTrashDialog by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var noteDraft by remember { mutableStateOf("") }
+    var showQuickSellDialog by remember { mutableStateOf(false) }
+    var quickSellRange by remember { mutableStateOf("") }
+    var quickSellSeller by remember { mutableStateOf("") }
 
     val exportLotCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -336,32 +340,53 @@ fun LotDetailScreen(
                                         }
                                     }
 
-                                    OutlinedButton(
-                                        onClick = {
-                                            reprintInitialScope = if (state.selectedTicketIds.isNotEmpty()) {
-                                                ReprintScope.SELECTION
-                                            } else {
-                                                ReprintScope.ALL
-                                            }
-                                            showReprintSheet = true
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("lot_reprint_button"),
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            if (state.selectedTicketIds.isNotEmpty()) {
-                                                "Réimprimer la sélection (${state.selectedTicketIds.size})"
-                                            } else {
-                                                "Réimprimer (page, plage, DUPLICATA…)"
+                                        OutlinedButton(
+                                            onClick = {
+                                                reprintInitialScope = if (state.selectedTicketIds.isNotEmpty()) {
+                                                    ReprintScope.SELECTION
+                                                } else {
+                                                    ReprintScope.ALL
+                                                }
+                                                showReprintSheet = true
                                             },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("lot_reprint_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                if (state.selectedTicketIds.isNotEmpty()) {
+                                                    "Réimp. (${state.selectedTicketIds.size})"
+                                                } else {
+                                                    "Réimprimer"
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+
+                                        FilledTonalButton(
+                                            onClick = {
+                                                quickSellRange = ""
+                                                showQuickSellDialog = true
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("lot_quick_sell_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Vente rapide", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             }
@@ -633,6 +658,55 @@ fun LotDetailScreen(
         )
     }
 
+    if (showQuickSellDialog) {
+        AlertDialog(
+            onDismissRequest = { showQuickSellDialog = false },
+            title = { Text("Vente rapide") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Marquez un ticket ou une plage comme Vendu (ex. « 1 à 20 », « 5-12 » ou « 3, 7, 9 »). Les tickets annulés sont ignorés.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = quickSellRange,
+                        onValueChange = { quickSellRange = it },
+                        label = { Text("Numéro ou plage") },
+                        placeholder = { Text("ex. 1 à 20") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_sell_range_input"),
+                    )
+                    OutlinedTextField(
+                        value = quickSellSeller,
+                        onValueChange = { quickSellSeller = it },
+                        label = { Text("Vendeur (optionnel)") },
+                        placeholder = { Text("ex. Ali") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_sell_seller_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.quickSellRange(quickSellRange, quickSellSeller)
+                        showQuickSellDialog = false
+                    },
+                    enabled = quickSellRange.isNotBlank(),
+                    modifier = Modifier.testTag("quick_sell_confirm_button"),
+                ) { Text("Marquer Vendu") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickSellDialog = false }) { Text("Annuler") }
+            },
+        )
+    }
+
     if (state.isGenerating) {
         PdfProgressDialog(
             title = "Génération du PDF A4…",
@@ -678,17 +752,31 @@ private fun TicketRowCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(56.dp),
         )
-        Text(
-            text = ticket.code,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontFamily = JetBrainsMono,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = ticket.code,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = JetBrainsMono,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (ticket.status == TicketStatus.VENDU && (ticket.soldBy.isNotBlank() || ticket.soldAt != null)) {
+                val saleInfo = buildList {
+                    if (ticket.soldBy.isNotBlank()) add("Par ${ticket.soldBy}")
+                    if (ticket.soldAt != null) add(FormatUtils.formatDateShort(ticket.soldAt))
+                }.joinToString(" • ")
+                Text(
+                    text = saleInfo,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Box {
             Box(
                 modifier = Modifier

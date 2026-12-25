@@ -42,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -205,7 +206,7 @@ fun SearchScreen(
                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                             modifier = Modifier.testTag("search_tab_tickets"),
                         ) {
-                            Text("Tickets (${state.ticketResults.size})")
+                            Text("Tickets (${state.totalTicketCount})")
                         }
                         SegmentedButton(
                             selected = activeTab == 1,
@@ -231,12 +232,33 @@ fun SearchScreen(
                         )
                     }
                 } else {
+                    item {
+                        Text(
+                            text = "${state.ticketResults.size} / ${state.totalTicketCount} tickets affichés",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("search_pagination_count"),
+                        )
+                    }
                     items(state.ticketResults, key = { it.ticketId }) { item ->
                         SearchTicketCard(
                             item = item,
                             onClick = { onOpenLot(item.lotId) },
                             onStatusChange = { status -> viewModel.updateTicketStatus(item.ticketId, status) },
                         )
+                    }
+                    if (state.hasMoreTickets) {
+                        item {
+                            OutlinedButton(
+                                onClick = viewModel::loadMoreTickets,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("search_load_more_button"),
+                            ) {
+                                Text("Charger plus (${state.totalTicketCount - state.ticketResults.size} restants)")
+                            }
+                        }
                     }
                 }
             } else {

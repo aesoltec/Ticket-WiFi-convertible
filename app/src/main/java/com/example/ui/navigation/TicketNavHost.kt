@@ -10,14 +10,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -28,10 +30,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -42,6 +46,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.repository.TicketRepository
+import com.example.domain.company.AesoltecInfo
+import com.example.ui.screens.dashboard.DashboardScreen
+import com.example.ui.screens.dashboard.DashboardViewModel
 import com.example.ui.screens.detail.LotDetailScreen
 import com.example.ui.screens.detail.LotDetailViewModel
 import com.example.ui.screens.folder.WifiFolderScreen
@@ -52,19 +59,34 @@ import com.example.ui.screens.home.HomeScreen
 import com.example.ui.screens.home.HomeViewModel
 import com.example.ui.screens.importer.ImportScreen
 import com.example.ui.screens.importer.ImportViewModel
+import com.example.ui.screens.more.AboutScreen
+import com.example.ui.screens.more.ContactScreen
+import com.example.ui.screens.more.HelpScreen
+import com.example.ui.screens.more.LegalDocScreen
+import com.example.ui.screens.more.MoreMenuScreen
+import com.example.ui.screens.more.ServicesScreen
 import com.example.ui.screens.search.SearchScreen
 import com.example.ui.screens.search.SearchViewModel
 import com.example.ui.screens.settings.SettingsScreen
 import com.example.ui.screens.settings.SettingsViewModel
 import com.example.ui.screens.trash.TrashScreen
 import com.example.ui.screens.trash.TrashViewModel
+import kotlinx.coroutines.launch
 
 object Routes {
     const val HOME = "home"
     const val HISTORY = "history"
     const val SEARCH = "search"
+    const val DASHBOARD = "dashboard"
+    const val MORE = "more"
     const val SETTINGS = "settings"
     const val TRASH = "trash"
+    const val ABOUT = "about"
+    const val SERVICES = "services"
+    const val CONTACT = "contact"
+    const val HELP = "help"
+    const val CONTRACT = "contract"
+    const val CHARTER = "charter"
     const val WIFI_FOLDER = "wifi_folder/{wifiId}"
     const val LOT_DETAIL = "lot_detail/{lotId}"
     const val IMPORT = "import?wifiName={wifiName}"
@@ -108,19 +130,31 @@ private val topLevelDestinations = listOf(
         testTag = "nav_search",
     ),
     TopLevelDestination(
-        route = Routes.SETTINGS,
-        label = "Réglages",
-        selectedIcon = Icons.Filled.Settings,
-        unselectedIcon = Icons.Outlined.Settings,
-        testTag = "nav_settings",
+        route = Routes.DASHBOARD,
+        label = "Stats",
+        selectedIcon = Icons.Filled.BarChart,
+        unselectedIcon = Icons.Outlined.BarChart,
+        testTag = "nav_dashboard",
+    ),
+    TopLevelDestination(
+        route = Routes.MORE,
+        label = "Plus",
+        selectedIcon = Icons.Filled.MoreHoriz,
+        unselectedIcon = Icons.Outlined.MoreHoriz,
+        testTag = "nav_more",
     ),
 )
 
 @Composable
-fun TicketNavHost(repository: TicketRepository) {
+fun TicketNavHost(
+    repository: TicketRepository,
+    showLicenseReviewBanner: Boolean = false,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    val scope = rememberCoroutineScope()
+    val trashCount by repository.totalTrashCount.collectAsStateWithLifecycle(initialValue = 0)
     val isTopLevel = topLevelDestinations.any { dest ->
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
     }
@@ -223,11 +257,78 @@ fun TicketNavHost(repository: TicketRepository) {
                         )
                     }
 
+                    composable(Routes.DASHBOARD) {
+                        val vm: DashboardViewModel = viewModel(factory = DashboardViewModel.factory(repository))
+                        DashboardScreen(
+                            viewModel = vm,
+                            onOpenWifi = { wifiId -> navController.navigate(Routes.wifiFolder(wifiId)) },
+                            onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        )
+                    }
+
+                    composable(Routes.MORE) {
+                        MoreMenuScreen(
+                            trashCount = trashCount,
+                            showLicenseReviewBanner = showLicenseReviewBanner,
+                            onAcceptLicense = { scope.launch { repository.setLicenseAccepted(true) } },
+                            onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                            onOpenTrash = { navController.navigate(Routes.TRASH) },
+                            onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                            onOpenServices = { navController.navigate(Routes.SERVICES) },
+                            onOpenContact = { navController.navigate(Routes.CONTACT) },
+                            onOpenHelp = { navController.navigate(Routes.HELP) },
+                            onOpenContract = { navController.navigate(Routes.CONTRACT) },
+                            onOpenCharter = { navController.navigate(Routes.CHARTER) },
+                        )
+                    }
+
                     composable(Routes.SETTINGS) {
                         val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(repository))
                         SettingsScreen(
                             viewModel = vm,
                             onOpenTrash = { navController.navigate(Routes.TRASH) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+
+                    composable(Routes.ABOUT) {
+                        AboutScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenContact = { navController.navigate(Routes.CONTACT) },
+                            onOpenServices = { navController.navigate(Routes.SERVICES) },
+                        )
+                    }
+
+                    composable(Routes.SERVICES) {
+                        ServicesScreen(onBack = { navController.popBackStack() })
+                    }
+
+                    composable(Routes.CONTACT) {
+                        ContactScreen(onBack = { navController.popBackStack() })
+                    }
+
+                    composable(Routes.HELP) {
+                        HelpScreen(onBack = { navController.popBackStack() })
+                    }
+
+                    composable(Routes.CONTRACT) {
+                        LegalDocScreen(
+                            title = "Contrat de licence",
+                            sections = AesoltecInfo.contractSections,
+                            onBack = { navController.popBackStack() },
+                            showAcceptButton = showLicenseReviewBanner,
+                            onAccept = {
+                                scope.launch { repository.setLicenseAccepted(true) }
+                                navController.popBackStack()
+                            },
+                        )
+                    }
+
+                    composable(Routes.CHARTER) {
+                        LegalDocScreen(
+                            title = "Charte & confidentialité",
+                            sections = AesoltecInfo.charterSections,
+                            onBack = { navController.popBackStack() },
                         )
                     }
 

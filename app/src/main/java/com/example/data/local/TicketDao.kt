@@ -56,6 +56,22 @@ interface TicketDao {
     @Query("UPDATE wifis SET name = :newName, folderPrefix = :newPrefix WHERE id = :wifiId")
     suspend fun renameWifi(wifiId: Long, newName: String, newPrefix: String)
 
+    @Query("""
+        UPDATE wifis
+        SET contactPhone = :contactPhone,
+            instructions = :instructions,
+            hotspotUrl = :hotspotUrl,
+            logoPath = :logoPath
+        WHERE id = :wifiId
+    """)
+    suspend fun updateWifiCustomization(
+        wifiId: Long,
+        contactPhone: String,
+        instructions: String,
+        hotspotUrl: String,
+        logoPath: String,
+    )
+
     @Query("UPDATE wifis SET isTrashed = 1, trashedAt = :trashedAt WHERE id = :wifiId")
     suspend fun trashWifi(wifiId: Long, trashedAt: Long)
 
@@ -145,16 +161,16 @@ interface TicketDao {
     @Query("UPDATE lots SET note = :note WHERE id = :lotId")
     suspend fun updateLotNote(lotId: Long, note: String)
 
-    @Query("UPDATE lots SET isTrashed = 1, trashedAt = :trashedAt WHERE id = :lotId")
+    @Query("UPDATE lots SET isTrashed = 1, trashedAt = :trashedAt, trashedWithWifi = 0 WHERE id = :lotId")
     suspend fun trashLot(lotId: Long, trashedAt: Long)
 
-    @Query("UPDATE lots SET isTrashed = 1, trashedAt = :trashedAt WHERE wifiId = :wifiId AND isTrashed = 0")
+    @Query("UPDATE lots SET isTrashed = 1, trashedAt = :trashedAt, trashedWithWifi = 1 WHERE wifiId = :wifiId AND isTrashed = 0")
     suspend fun trashLotsByWifi(wifiId: Long, trashedAt: Long)
 
-    @Query("UPDATE lots SET isTrashed = 0, trashedAt = NULL WHERE id = :lotId")
+    @Query("UPDATE lots SET isTrashed = 0, trashedAt = NULL, trashedWithWifi = 0 WHERE id = :lotId")
     suspend fun restoreLot(lotId: Long)
 
-    @Query("UPDATE lots SET isTrashed = 0, trashedAt = NULL WHERE wifiId = :wifiId")
+    @Query("UPDATE lots SET isTrashed = 0, trashedAt = NULL, trashedWithWifi = 0 WHERE wifiId = :wifiId AND isTrashed = 1 AND trashedWithWifi = 1")
     suspend fun restoreLotsByWifi(wifiId: Long)
 
     @Query("DELETE FROM lots WHERE id = :lotId")
@@ -220,6 +236,23 @@ interface TicketDao {
 
     @Query("UPDATE tickets SET status = :status WHERE id IN (:ticketIds)")
     suspend fun updateTicketsStatus(ticketIds: List<Long>, status: TicketStatus)
+
+    @Query("UPDATE tickets SET status = 'VENDU', soldAt = :soldAt, soldBy = :soldBy WHERE id IN (:ticketIds) AND status != 'ANNULE'")
+    suspend fun markTicketsSold(ticketIds: List<Long>, soldAt: Long, soldBy: String)
+
+    @Query("""
+        SELECT t.* FROM tickets t
+        INNER JOIN lots l ON l.id = t.lotId
+        INNER JOIN wifis w ON w.id = l.wifiId
+        WHERE l.isTrashed = 0 AND w.isTrashed = 0
+    """)
+    fun observeAllActiveTickets(): Flow<List<TicketEntity>>
+
+    @Query("SELECT COUNT(*) FROM wifis")
+    suspend fun getWifiCountOnce(): Int
+
+    @Query("SELECT COUNT(*) FROM lots")
+    suspend fun getLotCountOnce(): Int
 
     @Query("UPDATE tickets SET status = :newStatus WHERE id IN (:ticketIds) AND status = :onlyFromStatus")
     suspend fun updateTicketsStatusIfCurrently(
@@ -306,7 +339,7 @@ interface TicketDao {
           AND (:fromMillis IS NULL OR l.createdAt >= :fromMillis)
           AND (:toMillis IS NULL OR l.createdAt <= :toMillis)
         ORDER BY l.createdAt DESC, t.number ASC
-        LIMIT 500
+        LIMIT :limit OFFSET :offset
     """)
     fun searchTickets(
         query: String,
@@ -316,7 +349,33 @@ interface TicketDao {
         status: TicketStatus?,
         fromMillis: Long?,
         toMillis: Long?,
+        limit: Int = 50,
+        offset: Int = 0,
     ): Flow<List<TicketSearchResult>>
+
+    @Query("""
+        SELECT COUNT(*)
+        FROM tickets t
+        INNER JOIN lots l ON l.id = t.lotId
+        INNER JOIN wifis w ON w.id = l.wifiId
+        WHERE l.isTrashed = 0 AND w.isTrashed = 0
+          AND (:query = '' OR t.code LIKE '%' || :query || '%' OR w.name LIKE '%' || :query || '%' OR l.name LIKE '%' || :query || '%')
+          AND (:wifiId IS NULL OR l.wifiId = :wifiId)
+          AND (:duration IS NULL OR l.duration = :duration)
+          AND (:price IS NULL OR l.price = :price)
+          AND (:status IS NULL OR t.status = :status)
+          AND (:fromMillis IS NULL OR l.createdAt >= :fromMillis)
+          AND (:toMillis IS NULL OR l.createdAt <= :toMillis)
+    """)
+    fun countSearchTickets(
+        query: String,
+        wifiId: Long?,
+        duration: String?,
+        price: String?,
+        status: TicketStatus?,
+        fromMillis: Long?,
+        toMillis: Long?,
+    ): Flow<Int>
 
     @Query("SELECT * FROM tickets WHERE id IN (:ticketIds) ORDER BY number ASC")
     suspend fun getTicketsByIds(ticketIds: List<Long>): List<TicketEntity>

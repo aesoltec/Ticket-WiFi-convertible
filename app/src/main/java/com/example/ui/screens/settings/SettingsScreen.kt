@@ -24,20 +24,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +55,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.domain.company.AesoltecInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,10 +83,12 @@ import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.InfoPill
 import com.example.ui.theme.JetBrainsMono
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenTrash: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -82,7 +96,14 @@ fun SettingsScreen(
     var customCurrency by remember(state.settings.defaultCurrency) {
         mutableStateOf(state.settings.defaultCurrency)
     }
+    var thresholdDraft by remember(state.settings.lowStockThreshold) {
+        mutableStateOf(state.settings.lowStockThreshold.toString())
+    }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var pinDraft by remember { mutableStateOf("") }
+    var pinConfirm by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf<String?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -127,6 +148,21 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        topBar = {
+            if (onBack != null) {
+                TopAppBar(
+                    title = { Text("Réglages") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                    ),
+                )
+            }
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
         modifier = modifier,
@@ -286,6 +322,102 @@ fun SettingsScreen(
                                 onCheckedChange = viewModel::setDuplicataDefault,
                             )
                         }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.setShowPdfBrandFooter(!state.settings.showPdfBrandFooter) }
+                                .padding(top = 4.dp)
+                                .testTag("settings_pdf_brand_footer_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Mention ${AesoltecInfo.COMPANY_NAME} en pied de PDF", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Ligne discrète dans la marge : « ${AesoltecInfo.COMPANY_NAME} — ${AesoltecInfo.PHONE_PRIMARY} »",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.settings.showPdfBrandFooter,
+                                onCheckedChange = viewModel::setShowPdfBrandFooter,
+                                modifier = Modifier.testTag("settings_pdf_brand_footer_switch"),
+                            )
+                        }
+                    }
+                }
+
+                // Stock alert & Security PIN
+                item {
+                    SettingsCard(title = "Tableau de bord & sécurité locale") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = thresholdDraft,
+                                onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) thresholdDraft = it },
+                                label = { Text("Seuil d'alerte stock faible") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_low_stock_input"),
+                            )
+                            Button(
+                                onClick = {
+                                    thresholdDraft.toIntOrNull()?.let { viewModel.setLowStockThreshold(it) }
+                                },
+                                enabled = (thresholdDraft.toIntOrNull() ?: 0) >= 1,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.height(50.dp),
+                            ) {
+                                Text("OK")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Verrouillage par code PIN", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (state.settings.isPinEnabled) "Activé (hachage SHA-256 salé local)"
+                                    else "Optionnel — protège l'accès aux codes sur ce téléphone",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (state.settings.isPinEnabled) {
+                                OutlinedButton(
+                                    onClick = { viewModel.disablePin() },
+                                    modifier = Modifier.testTag("settings_disable_pin_button"),
+                                ) {
+                                    Text("Désactiver")
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        pinDraft = ""
+                                        pinConfirm = ""
+                                        pinError = null
+                                        showPinDialog = true
+                                    },
+                                    modifier = Modifier.testTag("settings_enable_pin_button"),
+                                ) {
+                                    Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Activer")
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -296,6 +428,15 @@ fun SettingsScreen(
                             text = "Sans sauvegarde externe, désinstaller l'application efface vos archives locales. Exportez régulièrement un fichier JSON complet.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = if (state.settings.lastBackupAt > 0L) {
+                                "Dernière sauvegarde : ${FormatUtils.formatDateTime(state.settings.lastBackupAt)}"
+                            } else {
+                                "Dernière sauvegarde : aucune exportation effectuée."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (state.settings.lastBackupAt > 0L) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
                         )
                         Button(
                             onClick = {
@@ -450,7 +591,7 @@ fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text("Ticket v1.0", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text("Ticket v${AesoltecInfo.APP_VERSION}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     InfoPill(
                                         text = "100 % hors ligne",
                                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
@@ -458,7 +599,7 @@ fun SettingsScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Aucune connexion Internet, aucun compte, aucune donnée envoyée hors de cet appareil.",
+                                    text = "${AesoltecInfo.SIGNATURE} • Aucune connexion Internet, aucune donnée envoyée hors de cet appareil.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -468,6 +609,60 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showPinDialog) {
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = { Text("Configurer un code PIN") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Choisissez 4 à 8 chiffres. Le code est stocké uniquement sous forme de hachage local salé.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = pinDraft,
+                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinDraft = it; pinError = null },
+                        label = { Text("Nouveau code PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth().testTag("settings_pin_new_input"),
+                    )
+                    OutlinedTextField(
+                        value = pinConfirm,
+                        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) pinConfirm = it; pinError = null },
+                        label = { Text("Confirmer le code PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        isError = pinError != null,
+                        supportingText = pinError?.let { { Text(it) } },
+                        modifier = Modifier.fillMaxWidth().testTag("settings_pin_confirm_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            pinDraft.length !in 4..8 -> pinError = "Le code PIN doit contenir 4 à 8 chiffres."
+                            pinDraft != pinConfirm -> pinError = "Les deux codes ne correspondent pas."
+                            else -> {
+                                viewModel.enablePin(pinDraft)
+                                showPinDialog = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_pin_save_button"),
+                ) { Text("Activer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false }) { Text("Annuler") }
+            },
+        )
     }
 
     pendingRestoreUri?.let { uri ->

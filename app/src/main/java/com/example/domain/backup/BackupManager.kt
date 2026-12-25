@@ -22,7 +22,7 @@ import java.util.Locale
 
 @JsonClass(generateAdapter = true)
 data class BackupPayload(
-    val version: Int = 2,
+    val version: Int = 3,
     val app: String = "Ticket",
     val exportedAt: Long = System.currentTimeMillis(),
     val wifis: List<BackupWifi> = emptyList(),
@@ -39,6 +39,10 @@ data class BackupWifi(
     val createdAt: Long,
     val isTrashed: Boolean = false,
     val trashedAt: Long? = null,
+    val contactPhone: String = "",
+    val instructions: String = "",
+    val hotspotUrl: String = "",
+    val logoPath: String = "",
 )
 
 @JsonClass(generateAdapter = true)
@@ -60,6 +64,7 @@ data class BackupLot(
     val templateKey: String = "A4_50",
     val isTrashed: Boolean = false,
     val trashedAt: Long? = null,
+    val trashedWithWifi: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -69,6 +74,8 @@ data class BackupTicket(
     val number: Int,
     val code: String,
     val status: String,
+    val soldAt: Long? = null,
+    val soldBy: String = "",
 )
 
 @JsonClass(generateAdapter = true)
@@ -173,6 +180,10 @@ object BackupJsonValidator {
                     createdAt = createdAt,
                     isTrashed = obj.optBoolean("isTrashed", false),
                     trashedAt = optNullableLong(obj, "trashedAt"),
+                    contactPhone = optStringOrEmpty(obj, "contactPhone"),
+                    instructions = optStringOrEmpty(obj, "instructions"),
+                    hotspotUrl = optStringOrEmpty(obj, "hotspotUrl"),
+                    logoPath = optStringOrEmpty(obj, "logoPath"),
                 )
             )
         }
@@ -222,6 +233,7 @@ object BackupJsonValidator {
                     templateKey = optStringOrEmpty(obj, "templateKey").ifBlank { "A4_50" },
                     isTrashed = obj.optBoolean("isTrashed", false),
                     trashedAt = optNullableLong(obj, "trashedAt"),
+                    trashedWithWifi = obj.optBoolean("trashedWithWifi", false),
                 )
             )
         }
@@ -256,6 +268,8 @@ object BackupJsonValidator {
                     number = number,
                     code = code,
                     status = TicketStatus.valueOf(statusRaw),
+                    soldAt = optNullableLong(obj, "soldAt"),
+                    soldBy = optStringOrEmpty(obj, "soldBy"),
                 )
             )
         }
@@ -367,11 +381,22 @@ class BackupManager(private val context: Context) {
         printHistory: List<PrintHistoryEntity> = emptyList(),
     ): String {
         val payload = BackupPayload(
-            version = 2,
+            version = 3,
             app = "Ticket",
             exportedAt = exportedAt,
             wifis = wifis.map {
-                BackupWifi(it.id, it.name, it.folderPrefix, it.createdAt, it.isTrashed, it.trashedAt)
+                BackupWifi(
+                    id = it.id,
+                    name = it.name,
+                    folderPrefix = it.folderPrefix,
+                    createdAt = it.createdAt,
+                    isTrashed = it.isTrashed,
+                    trashedAt = it.trashedAt,
+                    contactPhone = it.contactPhone,
+                    instructions = it.instructions,
+                    hotspotUrl = it.hotspotUrl,
+                    logoPath = it.logoPath,
+                )
             },
             lots = lots.map {
                 BackupLot(
@@ -392,10 +417,19 @@ class BackupManager(private val context: Context) {
                     templateKey = it.templateKey,
                     isTrashed = it.isTrashed,
                     trashedAt = it.trashedAt,
+                    trashedWithWifi = it.trashedWithWifi,
                 )
             },
             tickets = tickets.map {
-                BackupTicket(it.id, it.lotId, it.number, it.code, it.status.name)
+                BackupTicket(
+                    id = it.id,
+                    lotId = it.lotId,
+                    number = it.number,
+                    code = it.code,
+                    status = it.status.name,
+                    soldAt = it.soldAt,
+                    soldBy = it.soldBy,
+                )
             },
             printHistory = printHistory.map {
                 BackupPrintHistory(

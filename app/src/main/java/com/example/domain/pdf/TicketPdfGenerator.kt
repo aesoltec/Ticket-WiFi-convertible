@@ -2,6 +2,8 @@ package com.example.domain.pdf
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -39,6 +41,11 @@ data class PdfGenerationRequest(
     val fileNameSuffix: String = "",
     val saveToTempCache: Boolean = false,
     val pageNumberOffset: Int = 0,
+    val showBrandFooter: Boolean = true,
+    val contactPhone: String = "",
+    val instructions: String = "",
+    val hotspotUrl: String = "",
+    val logoPath: String = "",
 )
 
 data class PdfProgress(
@@ -73,6 +80,7 @@ open class TicketPdfGenerator(private val context: Context) {
          * are never merged into ligature glyphs and extract identically from the PDF.
          */
         const val CODE_FONT_FEATURE_SETTINGS = "'liga' off, 'clig' off, 'calt' off"
+        const val BRAND_FOOTER_TEXT = "AESOLTEC AFRIQUE — +226 54 94 78 78"
 
         fun loadCodeTypeface(context: Context): Typeface {
             val base = runCatching {
@@ -116,36 +124,42 @@ open class TicketPdfGenerator(private val context: Context) {
         val document = PdfDocument()
         try {
             val paints = createPaints()
+            val logoBitmap = loadScaledLogo(request.logoPath)
 
-            pages.forEachIndexed { pageIdx, pageTickets ->
-                coroutineContext.ensureActive()
+            try {
+                pages.forEachIndexed { pageIdx, pageTickets ->
+                    coroutineContext.ensureActive()
 
-                val pageInfo = PdfDocument.PageInfo.Builder(
-                    A4_WIDTH_PT,
-                    A4_HEIGHT_PT,
-                    pageIdx + 1 + request.pageNumberOffset
-                ).create()
-                val page = document.startPage(pageInfo)
+                    val pageInfo = PdfDocument.PageInfo.Builder(
+                        A4_WIDTH_PT,
+                        A4_HEIGHT_PT,
+                        pageIdx + 1 + request.pageNumberOffset
+                    ).create()
+                    val page = document.startPage(pageInfo)
 
-                drawPage(
-                    canvas = page.canvas,
-                    pageTickets = pageTickets,
-                    pageIndex = pageIdx,
-                    totalPages = totalPages,
-                    request = request,
-                    paints = paints,
-                )
-
-                document.finishPage(page)
-
-                onProgress(
-                    PdfProgress(
-                        currentPage = pageIdx + 1,
+                    drawPage(
+                        canvas = page.canvas,
+                        pageTickets = pageTickets,
+                        pageIndex = pageIdx,
                         totalPages = totalPages,
-                        processedTickets = minOf((pageIdx + 1) * template.ticketsPerPage, totalTickets),
-                        totalTickets = totalTickets,
+                        request = request,
+                        paints = paints,
+                        logoBitmap = logoBitmap,
                     )
-                )
+
+                    document.finishPage(page)
+
+                    onProgress(
+                        PdfProgress(
+                            currentPage = pageIdx + 1,
+                            totalPages = totalPages,
+                            processedTickets = minOf((pageIdx + 1) * template.ticketsPerPage, totalTickets),
+                            totalTickets = totalTickets,
+                        )
+                    )
+                }
+            } finally {
+                logoBitmap?.recycle()
             }
 
             val saved = saveDocument(
@@ -240,6 +254,23 @@ open class TicketPdfGenerator(private val context: Context) {
 
     private fun createPaints(): TicketPaints = TicketPaints(context)
 
+    private fun loadScaledLogo(logoPath: String): Bitmap? {
+        if (logoPath.isBlank()) return null
+        return runCatching {
+            val file = File(logoPath)
+            if (!file.exists() || !file.isFile) return null
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            val maxDim = 96
+            var sample = 1
+            while ((opts.outWidth / sample) > maxDim * 2 || (opts.outHeight / sample) > maxDim * 2) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+        }.getOrNull()
+    }
+
     internal fun drawPageForCanvas(
         canvas: Canvas,
         pageTickets: List<TicketEntity>,
@@ -254,6 +285,7 @@ open class TicketPdfGenerator(private val context: Context) {
             totalPages = totalPages,
             request = request,
             paints = createPaints(),
+            logoBitmap = null,
         )
     }
 
@@ -264,6 +296,7 @@ open class TicketPdfGenerator(private val context: Context) {
         totalPages: Int,
         request: PdfGenerationRequest,
         paints: TicketPaints,
+        logoBitmap: Bitmap? = null,
     ) {
         val template = request.template
         val marginPt = template.marginMm * MM_TO_PT
@@ -277,10 +310,24 @@ open class TicketPdfGenerator(private val context: Context) {
         // Subtle header/footer metadata strictly within margin safe band
         val headerY = marginPt - 5f
         if (headerY > 7f) {
+            var headerLeftX = marginPt
+            if (logoBitmap != null) {
+                val logoH = 10f
+                val ratio = if (logoBitmap.height > 0) logoBitmap.width.toFloat() / logoBitmap.height.toFloat() else 1f
+                val logoW = (logoH * ratio).coerceIn(6f, 22f)
+                val dest = RectF(marginPt, headerY - logoH + 2f, marginPt + logoW, headerY + 2f)
+                canvas.drawBitmap(logoBitmap, null, dest, null)
+                headerLeftX += logoW + 4f
+            }
+            val headerExtras = buildList {
+                add("${request.wifiName} — ${request.duration}")
+                if (request.contactPhone.isNotBlank()) add("Tél: ${request.contactPhone.trim()}")
+                if (request.hotspotUrl.isNotBlank()) add(request.hotspotUrl.trim())
+            }.joinToString("  •  ")
             paints.metaPaint.textAlign = Paint.Align.LEFT
             canvas.drawText(
-                "${request.wifiName} — ${request.duration}",
-                marginPt,
+                headerExtras,
+                headerLeftX,
                 headerY,
                 paints.metaPaint,
             )
@@ -318,15 +365,31 @@ open class TicketPdfGenerator(private val context: Context) {
             )
         }
 
-        // Subtle footer line
+        // Subtle footer line strictly within bottom margin safe band
         val footerY = A4_HEIGHT_PT - 6f
         paints.metaPaint.textAlign = Paint.Align.LEFT
+        val leftFooter = buildString {
+            append("Imprimer à 100 %")
+            if (request.instructions.isNotBlank()) {
+                append(" • ")
+                append(request.instructions.trim().take(48))
+            }
+        }
         canvas.drawText(
-            "Imprimer à 100 % (sans ajustement à la page)",
+            leftFooter,
             marginPt,
             footerY,
             paints.metaPaint,
         )
+        if (request.showBrandFooter) {
+            paints.metaPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(
+                BRAND_FOOTER_TEXT,
+                A4_WIDTH_PT / 2f,
+                footerY,
+                paints.metaPaint,
+            )
+        }
         paints.metaPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(
             "${request.tickets.size} ticket(s)",

@@ -33,6 +33,10 @@ data class WifiEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val isTrashed: Boolean = false,
     val trashedAt: Long? = null,
+    val contactPhone: String = "",
+    val instructions: String = "",
+    val hotspotUrl: String = "",
+    val logoPath: String = "",
 )
 
 @Entity(
@@ -69,6 +73,7 @@ data class LotEntity(
     val templateKey: String = "A4_50",
     val isTrashed: Boolean = false,
     val trashedAt: Long? = null,
+    val trashedWithWifi: Boolean = false,
 )
 
 @Entity(
@@ -93,6 +98,8 @@ data class TicketEntity(
     val number: Int,
     val code: String,
     val status: TicketStatus = TicketStatus.DISPONIBLE,
+    val soldAt: Long? = null,
+    val soldBy: String = "",
 )
 
 data class WifiSummary(
@@ -125,6 +132,7 @@ data class LotWithWifi(
     val templateKey: String,
     val isTrashed: Boolean,
     val trashedAt: Long?,
+    val trashedWithWifi: Boolean = false,
 )
 
 data class TicketSearchResult(
